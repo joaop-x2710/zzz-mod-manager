@@ -1,50 +1,571 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
+import { t } from "./i18n";
+import {
+  assignCharacter,
+  cancelDownload,
+  checkUpdatesNow,
+  downloadMod,
+  gbCharacters,
+  gbProfile,
+  getSettings,
+  importPaths,
+  listLibrary,
+  openModFolder,
+  setConflictPolicy,
+  setDownloadMode,
+  setModsDir,
+  toggleMod,
+  updateMod,
+} from "./api/tauri";
+import type {
+  Category,
+  ConflictPolicy,
+  DownloadMode,
+  DownloadProgress,
+  LibraryModDto,
+  ModProfile,
+  SettingsDto,
+} from "./types/ipc";
+import { formatError, isDownloadActive } from "./utils/format";
+import { HeaderBar, type AppTab } from "./components/HeaderBar";
+import { LibraryView } from "./components/LibraryView";
+import { BrowseView } from "./components/BrowseView";
+import { ProfileModal } from "./components/ProfileModal";
+import { ConflictModal, type PendingConflictState } from "./components/ConflictModal";
+import { SettingsView } from "./components/SettingsView";
+import { DownloadFooterBar } from "./components/DownloadFooterBar";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+interface Notice {
+  kind: "warn" | "info";
+  text: string;
+}
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+export function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>("library");
+  const [settings, setSettings] = useState<SettingsDto>({
+    mods_dir: null,
+    mods_dir_exists: false,
+    download_mode: "Automatic",
+    conflict_policy_remembered: null,
+    settings_corrupt: false,
+  });
+  const [mods, setMods] = useState<LibraryModDto[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(true);
+  const [selectedModId, setSelectedModId] = useState<string | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [busyToggleIds, setBusyToggleIds] = useState<Set<string>>(new Set());
+  const [busyUpdateIds, setBusyUpdateIds] = useState<Set<string>>(new Set());
+  const [pendingConflict, setPendingConflict] = useState<PendingConflictState | null>(null);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
+
+  const [profileModId, setProfileModId] = useState<number | null>(null);
+  const [profileData, setProfileData] = useState<ModProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+
+  const [jobs, setJobs] = useState<DownloadProgress[]>([]);
+  const [windowDropActive, setWindowDropActive] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  const reportError = useCallback((text: string) => {
+    setNotice({ kind: "warn", text });
+  }, []);
+
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const list = await listLibrary();
+      setMods(list);
+      setSelectedModId((prev) => {
+        if (prev && list.some((m) => m.id === prev)) return prev;
+        return list[0]?.id ?? null;
+      });
+    } catch (err) {
+      reportError(formatError(err));
+    } finally {
+      setLibraryLoading(false);
+    }
+  }, [reportError]);
+
+  const refreshSettings = useCallback(async () => {
+    try {
+      const s = await getSettings();
+      setSettings(s);
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  }, [reportError]);
+
+  // Initial bootstrap
+  useEffect(() => {
+    void refreshSettings();
+    void refreshLibrary();
+    void gbCharacters()
+      .then((cats) => setCategories(cats))
+      .catch(() => {
+        // Offline or unreachable GameBanana should not block local library startup.
+      });
+  }, [refreshSettings, refreshLibrary]);
+
+  // Backend Tauri events + window file drag-and-drop
+  useEffect(() => {
+    let unlistenProgress: (() => void) | undefined;
+    let unlistenLibrary: (() => void) | undefined;
+    let unlistenUpdates: (() => void) | undefined;
+    let unlistenDragDrop: (() => void) | undefined;
+    let disposed = false;
+
+    void listen<DownloadProgress>("download://progress", (event) => {
+      const payload = event.payload;
+      setJobs((prev) => {
+        const idx = prev.findIndex((j) => j.id === payload.id);
+        if (idx === -1) return [payload, ...prev];
+        const next = [...prev];
+        next[idx] = payload;
+        return next;
+      });
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenProgress = fn;
+    });
+
+    void listen("library://changed", () => {
+      void refreshLibrary();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenLibrary = fn;
+    });
+
+    void listen("updates://changed", () => {
+      void refreshLibrary();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenUpdates = fn;
+    });
+
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const kind = event.payload.type;
+        if (kind === "enter" || kind === "over") {
+          setWindowDropActive(true);
+        } else if (kind === "leave") {
+          setWindowDropActive(false);
+        } else if (kind === "drop") {
+          setWindowDropActive(false);
+          const paths = event.payload.paths;
+          if (paths.length > 0) {
+            void importPaths(paths)
+              .then((imported) => {
+                setNotice({
+                  kind: "info",
+                  text: t("status.imported", { count: imported.length }),
+                });
+                if (imported[0]) setSelectedModId(imported[0].id);
+                return refreshLibrary();
+              })
+              .catch((err) => reportError(formatError(err)));
+          }
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenDragDrop = fn;
+      });
+
+    return () => {
+      disposed = true;
+      unlistenProgress?.();
+      unlistenLibrary?.();
+      unlistenUpdates?.();
+      unlistenDragDrop?.();
+    };
+  }, [refreshLibrary, reportError]);
+
+  const installedGbIds = useMemo(() => {
+    const set = new Set<number>();
+    for (const m of mods) {
+      if (m.meta?.gb_id != null) {
+        set.add(m.meta.gb_id);
+      }
+    }
+    return set;
+  }, [mods]);
+
+  const knownCharacterCategories = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const cat of categories) {
+      map.set(cat.name, cat.id);
+    }
+    return map;
+  }, [categories]);
+
+  const updateCount = useMemo(
+    () => mods.filter((m) => m.has_update).length,
+    [mods],
+  );
+
+  const corruptMetaCount = useMemo(
+    () => mods.filter((m) => m.meta_corrupt).length,
+    [mods],
+  );
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      const updatedIds = await checkUpdatesNow();
+      await refreshLibrary();
+      setNotice({
+        kind: "info",
+        text:
+          updatedIds.length > 0
+            ? t("status.updatesFound", { count: updatedIds.length })
+            : t("status.updatesNone"),
+      });
+    } catch (err) {
+      reportError(formatError(err));
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleImportArchives = async () => {
+    try {
+      const selected = await open({
+        multiple: true,
+        filters: [
+          {
+            name: "Mod Archives",
+            extensions: ["zip", "7z", "rar"],
+          },
+        ],
+      });
+      if (!selected) return;
+      const paths = Array.isArray(selected) ? selected : [selected];
+      if (paths.length === 0) return;
+      const imported = await importPaths(paths);
+      setNotice({
+        kind: "info",
+        text: t("status.imported", { count: imported.length }),
+      });
+      if (imported[0]) setSelectedModId(imported[0].id);
+      await refreshLibrary();
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
+
+  const handleImportFolders = async () => {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: true,
+      });
+      if (!selected) return;
+      const paths = Array.isArray(selected) ? selected : [selected];
+      if (paths.length === 0) return;
+      const imported = await importPaths(paths);
+      setNotice({
+        kind: "info",
+        text: t("status.imported", { count: imported.length }),
+      });
+      if (imported[0]) setSelectedModId(imported[0].id);
+      await refreshLibrary();
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
+
+  const handleOpenModsFolder = async (id: string | null) => {
+    try {
+      await openModFolder(id);
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
+
+  const handleToggleMod = async (mod: LibraryModDto) => {
+    const nextEnabled = !mod.enabled;
+    setBusyToggleIds((prev) => new Set(prev).add(mod.id));
+    try {
+      const outcome = await toggleMod(mod.id, nextEnabled, null, null);
+      if (outcome.kind === "conflict") {
+        setPendingConflict({
+          modId: mod.id,
+          modName: mod.meta?.title || mod.display_name,
+          conflicts: outcome.conflicts,
+        });
+      } else {
+        if (selectedModId === mod.id) {
+          setSelectedModId(outcome.mod_entry.id);
+        }
+        await refreshLibrary();
+      }
+    } catch (err) {
+      reportError(formatError(err));
+    } finally {
+      setBusyToggleIds((prev) => {
+        const next = new Set(prev);
+        next.delete(mod.id);
+        return next;
+      });
+    }
+  };
+
+  const handleResolveConflict = async (policy: ConflictPolicy, remember: boolean) => {
+    if (!pendingConflict) return;
+    setResolvingConflict(true);
+    try {
+      const outcome = await toggleMod(
+        pendingConflict.modId,
+        true,
+        policy,
+        remember,
+      );
+      if (outcome.kind === "toggled") {
+        if (selectedModId === pendingConflict.modId) {
+          setSelectedModId(outcome.mod_entry.id);
+        }
+        setPendingConflict(null);
+        await refreshLibrary();
+        if (remember) {
+          await refreshSettings();
+        }
+      }
+    } catch (err) {
+      reportError(formatError(err));
+    } finally {
+      setResolvingConflict(false);
+    }
+  };
+
+  const handleAssignCharacter = async (
+    modId: string,
+    character: string,
+    characterId: number | null,
+  ) => {
+    try {
+      await assignCharacter(modId, character, characterId);
+      await refreshLibrary();
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
+
+  const handleUpdateMod = async (modId: string) => {
+    setBusyUpdateIds((prev) => new Set(prev).add(modId));
+    try {
+      const updated = await updateMod(modId);
+      if (selectedModId === modId) {
+        setSelectedModId(updated.id);
+      }
+      await refreshLibrary();
+      setNotice({
+        kind: "info",
+        text: t("status.updatedMod", {
+          name: updated.meta?.title || updated.display_name,
+        }),
+      });
+    } catch (err) {
+      reportError(formatError(err));
+    } finally {
+      setBusyUpdateIds((prev) => {
+        const next = new Set(prev);
+        next.delete(modId);
+        return next;
+      });
+    }
+  };
+
+  const handleOpenProfile = useCallback(
+    async (modId: number) => {
+      setProfileModId(modId);
+      setProfileData(null);
+      setProfileLoading(true);
+      try {
+        const data = await gbProfile(modId);
+        setProfileData(data);
+      } catch (err) {
+        reportError(formatError(err));
+        setProfileModId(null);
+      } finally {
+        setProfileLoading(false);
+      }
+    },
+    [reportError],
+  );
+
+  const handleDownload = async (modId: number, fileId: number, fileName: string) => {
+    try {
+      await downloadMod(modId, fileId);
+      setNotice({
+        kind: "info",
+        text: t("status.downloadQueued", { name: fileName }),
+      });
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
+
+  const handleCancelJob = async (jobId: number) => {
+    try {
+      await cancelDownload(jobId);
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
+
+  const handleBrowseModsDir = async () => {
+    try {
+      const selected = await open({ directory: true });
+      if (!selected || Array.isArray(selected)) return;
+      const updated = await setModsDir(selected);
+      setSettings(updated);
+      await refreshLibrary();
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
+
+  const handleChangeDownloadMode = async (mode: DownloadMode) => {
+    try {
+      const updated = await setDownloadMode(mode);
+      setSettings(updated);
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
+
+  const handleChangeConflictPolicy = async (policy: ConflictPolicy | null) => {
+    try {
+      const updated = await setConflictPolicy(policy);
+      setSettings(updated);
+    } catch (err) {
+      reportError(formatError(err));
+    }
+  };
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
+    <div className="app-shell">
+      <HeaderBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onCheckUpdates={handleCheckUpdates}
+        checkingUpdates={checkingUpdates}
+        onImportArchives={handleImportArchives}
+        onOpenModsFolder={() => handleOpenModsFolder(null)}
+        modsDirExists={settings.mods_dir_exists}
+        updateCount={updateCount}
+      />
 
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
+      <div className="banner-stack">
+        {settings.settings_corrupt && (
+          <div className="banner banner-warn">{t("banner.corruptSettings")}</div>
+        )}
+        {corruptMetaCount > 0 && (
+          <div className="banner banner-warn">
+            {t("banner.corruptMeta", { count: corruptMetaCount })}
+          </div>
+        )}
+        {notice && (
+          <div
+            className={`banner ${notice.kind === "warn" ? "banner-warn" : "banner-info"}`}
+            role={notice.kind === "warn" ? "alert" : "status"}
+          >
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => setNotice(null)}
+            >
+              {t("action.dismiss")}
+            </button>
+          </div>
+        )}
       </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
+      <main className="app-main">
+        {activeTab === "library" && (
+          <LibraryView
+            mods={mods}
+            loading={libraryLoading}
+            modsDirExists={settings.mods_dir_exists}
+            selectedModId={selectedModId}
+            onSelectMod={setSelectedModId}
+            onToggleMod={handleToggleMod}
+            onAssignCharacter={handleAssignCharacter}
+            onUpdateMod={handleUpdateMod}
+            onOpenModFolder={(id) => handleOpenModsFolder(id)}
+            onImportArchives={handleImportArchives}
+            onImportFolders={handleImportFolders}
+            onGoBrowse={() => setActiveTab("browse")}
+            onGoSettings={() => setActiveTab("settings")}
+            busyToggleIds={busyToggleIds}
+            busyUpdateIds={busyUpdateIds}
+            knownCharacterCategories={knownCharacterCategories}
+          />
+        )}
+
+        {activeTab === "browse" && (
+          <BrowseView
+            categories={categories}
+            installedGbIds={installedGbIds}
+            onOpenProfile={handleOpenProfile}
+            onError={reportError}
+          />
+        )}
+
+        {activeTab === "settings" && (
+          <SettingsView
+            settings={settings}
+            corruptMetaCount={corruptMetaCount}
+            onBrowseModsDir={handleBrowseModsDir}
+            onChangeDownloadMode={handleChangeDownloadMode}
+            onChangeConflictPolicy={handleChangeConflictPolicy}
+          />
+        )}
+      </main>
+
+      <DownloadFooterBar
+        jobs={jobs}
+        onCancelJob={handleCancelJob}
+        onDismissJob={(jobId) =>
+          setJobs((prev) => prev.filter((j) => j.id !== jobId))
+        }
+        onClearFinished={() =>
+          setJobs((prev) => prev.filter((j) => isDownloadActive(j.status)))
+        }
+      />
+
+      <ProfileModal
+        modId={profileModId}
+        profile={profileData}
+        loading={profileLoading}
+        isInstalled={profileModId !== null && installedGbIds.has(profileModId)}
+        modsDirExists={settings.mods_dir_exists}
+        onClose={() => {
+          setProfileModId(null);
+          setProfileData(null);
         }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+        onDownload={handleDownload}
+      />
+
+      <ConflictModal
+        pending={pendingConflict}
+        busy={resolvingConflict}
+        onResolve={handleResolveConflict}
+        onCancel={() => setPendingConflict(null)}
+      />
+
+      {windowDropActive && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="tactical-heading drop-overlay-title">{t("drop.title")}</div>
+          <div className="drop-overlay-sub">{t("drop.subtitle")}</div>
+        </div>
+      )}
+    </div>
   );
 }
 

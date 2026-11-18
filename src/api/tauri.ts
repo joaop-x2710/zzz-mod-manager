@@ -1,0 +1,136 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  Category,
+  ConflictPolicy,
+  DownloadMode,
+  LibraryModDto,
+  ModProfile,
+  ModSummary,
+  Page,
+  SettingsDto,
+  SortOption,
+  ToggleOutcome,
+} from "../types/ipc";
+
+export const KNOWN_ZZZ_CHARACTERS: string[] = [
+  "Ellen Joe",
+  "Hoshimi Miyabi",
+  "Jane Doe",
+  "Zhu Yuan",
+  "Qingyi",
+  "Caesar King",
+  "Burnice White",
+  "Tsukishiro Yanagi",
+  "Lighter",
+  "Asaba Harumasa",
+  "Astra Yao",
+  "Evelyn Chevalier",
+  "Anby Demara",
+  "Nicole Demara",
+  "Billy Kid",
+  "Von Lycaon",
+  "Alexandrina Sebastiane",
+  "Corin Wickes",
+  "Grace Howard",
+  "Koleda Belobog",
+  "Ben Bigger",
+  "Anton Ivanov",
+  "Soukaku",
+  "Nekomata",
+  "Soldier 11",
+  "Lucy",
+  "Piper Wheel",
+  "Seth Lowell",
+  "Belle",
+  "Wise",
+  "Pulchra",
+  "Trigger",
+  "Vivian",
+  "Hugo Vlad",
+  "Yixuan",
+  "Ju Fufu",
+  "Pan Yinhu",
+  "Alice Thymefield",
+  "Ukinami Yuzuha",
+  "Seed",
+  "Orphie",
+  "Bangboo",
+];
+
+export function getSettings(): Promise<SettingsDto> {
+  return invoke<SettingsDto>("get_settings");
+}
+
+export function setModsDir(path: string): Promise<SettingsDto> {
+  return invoke<SettingsDto>("set_mods_dir", { path });
+}
+
+export function setDownloadMode(mode: DownloadMode): Promise<SettingsDto> {
+  return invoke<SettingsDto>("set_download_mode", { mode });
+}
+
+export function setConflictPolicy(policy: ConflictPolicy | null): Promise<SettingsDto> {
+  return invoke<SettingsDto>("set_conflict_policy", { policy });
+}
+
+export function listLibrary(): Promise<LibraryModDto[]> {
+  return invoke<LibraryModDto[]>("list_library");
+}
+
+export function toggleMod(
+  id: string,
+  enabled: boolean,
+  policy: ConflictPolicy | null = null,
+  remember: boolean | null = null,
+): Promise<ToggleOutcome> {
+  return invoke<ToggleOutcome>("toggle_mod", { id, enabled, policy, remember });
+}
+
+export function assignCharacter(
+  id: string,
+  character: string,
+  characterId: number | null,
+): Promise<LibraryModDto> {
+  return invoke<LibraryModDto>("assign_character", { id, character, characterId });
+}
+
+export function importPaths(paths: string[]): Promise<LibraryModDto[]> {
+  return invoke<LibraryModDto[]>("import_paths", { paths });
+}
+
+export function gbCharacters(): Promise<Category[]> {
+  return invoke<Category[]>("gb_characters");
+}
+
+export function gbList(
+  categoryId: number | null,
+  page: number,
+  sort: SortOption,
+  search: string | null,
+): Promise<Page<ModSummary>> {
+  return invoke<Page<ModSummary>>("gb_list", { categoryId, page, sort, search });
+}
+
+export function gbProfile(modId: number): Promise<ModProfile> {
+  return invoke<ModProfile>("gb_profile", { modId });
+}
+
+export function downloadMod(modId: number, fileId: number | null): Promise<number> {
+  return invoke<number>("download", { modId, fileId });
+}
+
+export function cancelDownload(jobId: number): Promise<void> {
+  return invoke<void>("cancel_download", { jobId });
+}
+
+export function updateMod(id: string): Promise<LibraryModDto> {
+  return invoke<LibraryModDto>("update_mod", { id });
+}
+
+export function openModFolder(id: string | null): Promise<void> {
+  return invoke<void>("open_mod_folder", { id });
+}
+
+export function checkUpdatesNow(): Promise<string[]> {
+  return invoke<string[]>("check_updates_now");
+}
