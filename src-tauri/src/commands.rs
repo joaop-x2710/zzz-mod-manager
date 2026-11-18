@@ -1,1 +1,1053 @@
-// Tauri IPC commands.
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_opener::OpenerExt;
+use url::Url;
+
+use crate::download::{self, DownloadManager, GbFile, Job};
+use crate::gamebanana::{
+    Category, GameBananaClient, GbRemoteFile, ItemDate, ModProfile, ModSummary, Page, Sort,
+};
+use crate::ini::conflicts::{ConflictIndex, ConflictReport};
+use crate::library::{self, ModEntry, ZmmMeta};
+use crate::updates;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConflictPolicy {
+    Replace,
+    KeepBoth,
+}
+
+fn default_download_mode() -> download::Mode {
+    download::Mode::Automatic
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Settings {
+    pub mods_dir: Option<PathBuf>,
+    #[serde(default = "default_download_mode")]
+    pub download_mode: download::Mode,
+    #[serde(default)]
+    pub conflict_policy_remembered: Option<ConflictPolicy>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            mods_dir: library::default_mods_dir(),
+            download_mode: download::Mode::Automatic,
+            conflict_policy_remembered: None,
+        }
+    }
+}
+
+/// Manages `settings.json` persistence with a write gate that refuses to overwrite
+/// corrupt or unreadable settings files.
+pub struct SettingsStore {
+    pub path: PathBuf,
+    pub settings: Settings,
+    pub corrupt: bool,
+}
+
+impl SettingsStore {
+    pub fn load(app_data_dir: &Path) -> Self {
+        let path = app_data_dir.join("settings.json");
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Self {
+                path,
+                settings: Settings::default(),
+                corrupt: false,
+            },
+            Err(_) => Self {
+                path,
+                settings: Settings::default(),
+                corrupt: true,
+            },
+            Ok(_) => match fs::read_to_string(&path) {
+                Ok(raw) => match serde_json::from_str::<Settings>(&raw) {
+                    Ok(settings) => Self {
+                        path,
+                        settings,
+                        corrupt: false,
+                    },
+                    Err(_) => Self {
+                        path,
+                        settings: Settings::default(),
+                        corrupt: true,
+                    },
+                },
+                Err(_) => Self {
+                    path,
+                    settings: Settings::default(),
+                    corrupt: true,
+                },
+            },
+        }
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        if self.corrupt {
+            return Err(format!(
+                "Refusing to overwrite corrupt settings file at {}",
+                self.path.display()
+            ));
+        }
+        if let Some(parent) = self.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let tmp_path = self.path.with_file_name(format!(
+            ".settings.json.tmp.{:016x}",
+            fastrand::u64(..)
+        ));
+        let json = serde_json::to_string_pretty(&self.settings).map_err(|e| e.to_string())?;
+        if let Err(err) = fs::write(&tmp_path, json) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.to_string());
+        }
+        if let Err(err) = fs::rename(&tmp_path, &self.path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn to_dto(&self) -> SettingsDto {
+        SettingsDto {
+            mods_dir: self
+                .settings
+                .mods_dir
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            mods_dir_exists: self
+                .settings
+                .mods_dir
+                .as_ref()
+                .is_some_and(|p| p.is_dir()),
+            download_mode: self.settings.download_mode,
+            conflict_policy_remembered: self.settings.conflict_policy_remembered,
+            settings_corrupt: self.corrupt,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SettingsDto {
+    pub mods_dir: Option<String>,
+    pub mods_dir_exists: bool,
+    pub download_mode: download::Mode,
+    pub conflict_policy_remembered: Option<ConflictPolicy>,
+    pub settings_corrupt: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LibraryModDto {
+    pub id: String,
+    pub folder_name: String,
+    pub display_name: String,
+    pub path: String,
+    pub group: Option<String>,
+    pub enabled: bool,
+    pub character: String,
+    pub character_id: Option<u32>,
+    pub preview_path: Option<String>,
+    pub meta: Option<ZmmMeta>,
+    pub meta_corrupt: bool,
+    pub has_update: bool,
+    pub update_file: Option<GbRemoteFile>,
+    pub conflicts: Vec<ConflictReport>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ToggleOutcome {
+    Toggled {
+        mod_entry: Box<LibraryModDto>,
+        disabled_ids: Vec<String>,
+    },
+    Conflict {
+        conflicts: Vec<ConflictReport>,
+    },
+}
+
+pub struct AppState {
+    pub settings: Mutex<SettingsStore>,
+    pub gb: Arc<GameBananaClient>,
+    pub downloader: DownloadManager,
+    pub conflicts: Mutex<ConflictIndex>,
+    pub remote_dates: Arc<Mutex<HashMap<u64, ItemDate>>>,
+    pub app_data_dir: PathBuf,
+}
+
+impl AppState {
+    pub fn new(app_data_dir: PathBuf) -> Result<Self, String> {
+        let settings = SettingsStore::load(&app_data_dir);
+        let gb = GameBananaClient::new(app_data_dir.join("gb_cache.db"))
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            settings: Mutex::new(settings),
+            gb: Arc::new(gb),
+            downloader: DownloadManager::new(),
+            conflicts: Mutex::new(ConflictIndex::new()),
+            remote_dates: Arc::new(Mutex::new(HashMap::new())),
+            app_data_dir,
+        })
+    }
+}
+
+fn now_epoch_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn to_library_mod_dto(
+    entry: ModEntry,
+    conflicts: Vec<ConflictReport>,
+    remote_dates: &HashMap<u64, ItemDate>,
+) -> LibraryModDto {
+    let update_file = entry
+        .meta
+        .as_ref()
+        .and_then(|meta| {
+            let gb_id = meta.gb_id?;
+            let item = remote_dates.get(&gb_id)?;
+            updates::check_mod_update(meta, item)
+        });
+
+    LibraryModDto {
+        id: entry.id,
+        folder_name: entry.folder_name,
+        display_name: entry.display_name,
+        path: entry.path.to_string_lossy().into_owned(),
+        group: entry.group,
+        enabled: entry.enabled,
+        character: entry.character,
+        character_id: entry.character_id,
+        preview_path: entry
+            .preview_path
+            .map(|p| p.to_string_lossy().into_owned()),
+        meta: entry.meta,
+        meta_corrupt: entry.meta_corrupt,
+        has_update: update_file.is_some(),
+        update_file,
+        conflicts,
+    }
+}
+
+/// Scans `mods_dir` and enriches each mod with conflict reports and cached update status.
+pub fn list_library_in_dir(
+    mods_dir: &Path,
+    conflicts_index: &mut ConflictIndex,
+    remote_dates: &HashMap<u64, ItemDate>,
+) -> Result<Vec<LibraryModDto>, String> {
+    if !mods_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let entries = library::scan(mods_dir).map_err(|e| e.to_string())?;
+    let active_mods: Vec<(String, PathBuf)> = entries
+        .iter()
+        .filter(|e| e.enabled)
+        .map(|e| (e.id.clone(), e.path.clone()))
+        .collect();
+
+    let mut dtos = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let conflicts = if entry.enabled {
+            let others: Vec<(String, PathBuf)> = active_mods
+                .iter()
+                .filter(|(id, _)| id != &entry.id)
+                .cloned()
+                .collect();
+            conflicts_index
+                .conflicts_for(&entry.path, &others)
+                .unwrap_or_default()
+        } else {
+            conflicts_index
+                .conflicts_for(&entry.path, &active_mods)
+                .unwrap_or_default()
+        };
+        dtos.push(to_library_mod_dto(entry, conflicts, remote_dates));
+    }
+
+    Ok(dtos)
+}
+
+/// Toggles a mod on or off in `mods_dir`, checking active INI hash conflicts when enabling.
+#[allow(clippy::too_many_arguments)]
+pub fn toggle_mod_in_dir(
+    mods_dir: &Path,
+    conflicts_index: &mut ConflictIndex,
+    settings_store: &mut SettingsStore,
+    remote_dates: &HashMap<u64, ItemDate>,
+    id: &str,
+    enabled: bool,
+    policy: Option<ConflictPolicy>,
+    remember: Option<bool>,
+) -> Result<ToggleOutcome, String> {
+    if !enabled {
+        let entry = library::toggle(mods_dir, id, false).map_err(|e| e.to_string())?;
+        let entries = library::scan(mods_dir).unwrap_or_default();
+        let active_mods: Vec<(String, PathBuf)> = entries
+            .into_iter()
+            .filter(|e| e.enabled)
+            .map(|e| (e.id, e.path))
+            .collect();
+        let conflicts = conflicts_index
+            .conflicts_for(&entry.path, &active_mods)
+            .unwrap_or_default();
+        return Ok(ToggleOutcome::Toggled {
+            mod_entry: Box::new(to_library_mod_dto(entry, conflicts, remote_dates)),
+            disabled_ids: Vec::new(),
+        });
+    }
+
+    let entries = library::scan(mods_dir).map_err(|e| e.to_string())?;
+    let normalized_id = id.replace('\\', "/");
+    let target = entries
+        .iter()
+        .find(|e| e.id == normalized_id)
+        .ok_or_else(|| format!("Mod not found: {id}"))?;
+
+    if target.enabled {
+        let others: Vec<(String, PathBuf)> = entries
+            .iter()
+            .filter(|e| e.enabled && e.id != target.id)
+            .map(|e| (e.id.clone(), e.path.clone()))
+            .collect();
+        let conflicts = conflicts_index
+            .conflicts_for(&target.path, &others)
+            .unwrap_or_default();
+        return Ok(ToggleOutcome::Toggled {
+            mod_entry: Box::new(to_library_mod_dto(target.clone(), conflicts, remote_dates)),
+            disabled_ids: Vec::new(),
+        });
+    }
+
+    let active_mods: Vec<(String, PathBuf)> = entries
+        .iter()
+        .filter(|e| e.enabled && e.id != target.id)
+        .map(|e| (e.id.clone(), e.path.clone()))
+        .collect();
+
+    let conflicts = conflicts_index
+        .conflicts_for(&target.path, &active_mods)
+        .map_err(|e| e.to_string())?;
+
+    let mut disabled_ids = Vec::new();
+    let mut final_conflicts = conflicts.clone();
+
+    if !conflicts.is_empty() {
+        let Some(chosen) = policy.or(settings_store.settings.conflict_policy_remembered) else {
+            return Ok(ToggleOutcome::Conflict { conflicts });
+        };
+
+        if remember == Some(true) && policy.is_some() {
+            settings_store.settings.conflict_policy_remembered = policy;
+            settings_store.save()?;
+        }
+
+        if chosen == ConflictPolicy::Replace {
+            let mut rollback_ids = Vec::new();
+            for conflict in &conflicts {
+                match library::toggle(mods_dir, &conflict.mod_id, false) {
+                    Ok(disabled_entry) => {
+                        disabled_ids.push(conflict.mod_id.clone());
+                        rollback_ids.push(disabled_entry.id);
+                    }
+                    Err(err) => {
+                        for prev_id in rollback_ids.iter().rev() {
+                            let _ = library::toggle(mods_dir, prev_id, true);
+                        }
+                        return Err(err.to_string());
+                    }
+                }
+            }
+
+            match library::toggle(mods_dir, id, true) {
+                Ok(entry) => {
+                    return Ok(ToggleOutcome::Toggled {
+                        mod_entry: Box::new(to_library_mod_dto(entry, Vec::new(), remote_dates)),
+                        disabled_ids,
+                    });
+                }
+                Err(err) => {
+                    for prev_id in rollback_ids.iter().rev() {
+                        let _ = library::toggle(mods_dir, prev_id, true);
+                    }
+                    return Err(err.to_string());
+                }
+            }
+        }
+    } else {
+        final_conflicts.clear();
+    }
+
+    let entry = library::toggle(mods_dir, id, true).map_err(|e| e.to_string())?;
+    Ok(ToggleOutcome::Toggled {
+        mod_entry: Box::new(to_library_mod_dto(entry, final_conflicts, remote_dates)),
+        disabled_ids,
+    })
+}
+
+fn resolve_mods_dir(state: &AppState) -> Result<PathBuf, String> {
+    let store = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?;
+    store
+        .settings
+        .mods_dir
+        .clone()
+        .ok_or_else(|| "Mods directory is not configured".to_string())
+}
+
+async fn build_download_urls(gb: &GameBananaClient, file: &GbRemoteFile) -> (Vec<Url>, Vec<Url>) {
+    let servers = gb.fileservers().await.unwrap_or_default();
+    let mut up_servers: Vec<_> = servers
+        .into_iter()
+        .filter(|fs| fs.state.eq_ignore_ascii_case("up"))
+        .collect();
+    up_servers.sort_by_key(|fs| Reverse(fs.rate_bytes));
+
+    let mirror_urls: Vec<Url> = up_servers
+        .into_iter()
+        .filter_map(|fs| Url::parse(&format!("https://{}/mods/{}", fs.domain, file.name)).ok())
+        .collect();
+
+    let mut std_urls = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in [
+        file.download_url.clone(),
+        format!("https://gamebanana.com/dl/{}", file.id),
+    ] {
+        if let Ok(u) = Url::parse(&raw)
+            && seen.insert(u.as_str().to_string())
+        {
+            std_urls.push(u);
+        }
+    }
+
+    (std_urls, mirror_urls)
+}
+
+fn build_meta_from_profile(
+    profile: &ModProfile,
+    file: &GbRemoteFile,
+    installed_at: i64,
+) -> ZmmMeta {
+    ZmmMeta {
+        v: 1,
+        gb_id: Some(profile.id),
+        file_id: Some(file.id),
+        file_name: Some(file.name.clone()),
+        character: profile.category_name.clone(),
+        character_id: profile.category_id,
+        installed_at: Some(installed_at),
+        source_mdate: Some(profile.date_modified.max(file.date_added)),
+        title: Some(profile.name.clone()),
+        author: Some(profile.submitter_name.clone()),
+        ..Default::default()
+    }
+}
+
+async fn download_preview_best_effort(mod_dir: &Path, preview_url: &str) {
+    let Ok(resp) = reqwest::get(preview_url).await else {
+        return;
+    };
+    if !resp.status().is_success() {
+        return;
+    }
+    let Ok(bytes) = resp.bytes().await else {
+        return;
+    };
+    if !bytes.is_empty() {
+        let _ = tokio::fs::write(mod_dir.join("preview.jpg"), &bytes).await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tauri IPC commands (16)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Result<SettingsDto, String> {
+    let store = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?;
+    Ok(store.to_dto())
+}
+
+#[tauri::command]
+pub fn set_mods_dir(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    path: String,
+) -> Result<SettingsDto, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Mods directory path cannot be empty".to_string());
+    }
+    let dir = PathBuf::from(trimmed);
+    if !dir.is_dir() {
+        return Err(format!("Directory does not exist: {}", dir.display()));
+    }
+
+    let dto = {
+        let mut store = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        store.settings.mods_dir = Some(dir);
+        store.save()?;
+        store.to_dto()
+    };
+
+    let _ = app.emit("library://changed", ());
+    Ok(dto)
+}
+
+#[tauri::command]
+pub fn set_download_mode(
+    state: State<'_, AppState>,
+    mode: download::Mode,
+) -> Result<SettingsDto, String> {
+    let mut store = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?;
+    store.settings.download_mode = mode;
+    store.save()?;
+    Ok(store.to_dto())
+}
+
+#[tauri::command]
+pub fn set_conflict_policy(
+    state: State<'_, AppState>,
+    policy: Option<ConflictPolicy>,
+) -> Result<SettingsDto, String> {
+    let mut store = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?;
+    store.settings.conflict_policy_remembered = policy;
+    store.save()?;
+    Ok(store.to_dto())
+}
+
+#[tauri::command]
+pub fn list_library(state: State<'_, AppState>) -> Result<Vec<LibraryModDto>, String> {
+    let mods_dir = {
+        let store = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        store.settings.mods_dir.clone()
+    };
+    let Some(mods_dir) = mods_dir else {
+        return Ok(Vec::new());
+    };
+
+    let mut conflicts = state
+        .conflicts
+        .lock()
+        .map_err(|_| "conflicts lock poisoned".to_string())?;
+    let remote_dates = state
+        .remote_dates
+        .lock()
+        .map_err(|_| "remote_dates lock poisoned".to_string())?;
+
+    list_library_in_dir(&mods_dir, &mut conflicts, &remote_dates)
+}
+
+#[tauri::command]
+pub fn toggle_mod(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+    enabled: bool,
+    policy: Option<ConflictPolicy>,
+    remember: Option<bool>,
+) -> Result<ToggleOutcome, String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    let mut store = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?;
+    let mut conflicts = state
+        .conflicts
+        .lock()
+        .map_err(|_| "conflicts lock poisoned".to_string())?;
+    let remote_dates = state
+        .remote_dates
+        .lock()
+        .map_err(|_| "remote_dates lock poisoned".to_string())?;
+
+    let outcome = toggle_mod_in_dir(
+        &mods_dir,
+        &mut conflicts,
+        &mut store,
+        &remote_dates,
+        &id,
+        enabled,
+        policy,
+        remember,
+    )?;
+
+    if matches!(outcome, ToggleOutcome::Toggled { .. }) {
+        let _ = app.emit("library://changed", ());
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+pub fn assign_character(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+    character: String,
+    character_id: Option<u32>,
+) -> Result<LibraryModDto, String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    let entry = library::assign_character(&mods_dir, &id, &character, character_id)
+        .map_err(|e| e.to_string())?;
+
+    let all_entries = library::scan(&mods_dir).unwrap_or_default();
+    let active_mods: Vec<(String, PathBuf)> = all_entries
+        .into_iter()
+        .filter(|e| e.enabled && e.id != entry.id)
+        .map(|e| (e.id, e.path))
+        .collect();
+
+    let mut conflicts_index = state
+        .conflicts
+        .lock()
+        .map_err(|_| "conflicts lock poisoned".to_string())?;
+    let conflicts = conflicts_index
+        .conflicts_for(&entry.path, &active_mods)
+        .unwrap_or_default();
+
+    let remote_dates = state
+        .remote_dates
+        .lock()
+        .map_err(|_| "remote_dates lock poisoned".to_string())?;
+
+    let _ = app.emit("library://changed", ());
+    Ok(to_library_mod_dto(entry, conflicts, &remote_dates))
+}
+
+#[tauri::command]
+pub async fn import_paths(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    paths: Vec<String>,
+) -> Result<Vec<LibraryModDto>, String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    let imported_entries = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(paths.len());
+        for raw in paths {
+            let entry = library::import::import_archive_or_dir(&mods_dir, Path::new(&raw), None)
+                .map_err(|e| e.to_string())?;
+            out.push(entry);
+        }
+        Ok::<_, String>(out)
+    })
+    .await
+    .map_err(|e| format!("import task failed: {e}"))??;
+
+    let remote_dates = state
+        .remote_dates
+        .lock()
+        .map_err(|_| "remote_dates lock poisoned".to_string())?;
+    let dtos: Vec<LibraryModDto> = imported_entries
+        .into_iter()
+        .map(|e| to_library_mod_dto(e, Vec::new(), &remote_dates))
+        .collect();
+
+    let _ = app.emit("library://changed", ());
+    Ok(dtos)
+}
+
+#[tauri::command]
+pub async fn gb_characters(state: State<'_, AppState>) -> Result<Vec<Category>, String> {
+    state.gb.characters().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gb_list(
+    state: State<'_, AppState>,
+    category_id: Option<u32>,
+    page: u32,
+    sort: Sort,
+    search: Option<String>,
+) -> Result<Page<ModSummary>, String> {
+    state
+        .gb
+        .list_mods(category_id, page, sort, search.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gb_profile(state: State<'_, AppState>, mod_id: u64) -> Result<ModProfile, String> {
+    state.gb.profile(mod_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn download(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    mod_id: u64,
+    file_id: Option<u64>,
+) -> Result<u64, String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    let download_mode = {
+        let store = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        store.settings.download_mode
+    };
+
+    let profile = state.gb.profile(mod_id).await.map_err(|e| e.to_string())?;
+    let target_file = match file_id {
+        Some(fid) => profile
+            .files
+            .iter()
+            .find(|f| f.id == fid)
+            .cloned()
+            .ok_or_else(|| format!("File {fid} not found on mod {mod_id}"))?,
+        None => profile
+            .files
+            .first()
+            .cloned()
+            .ok_or_else(|| format!("Mod {mod_id} has no downloadable files"))?,
+    };
+
+    let (std_urls, mirror_urls) = build_download_urls(&state.gb, &target_file).await;
+    let staging_dir = state.app_data_dir.join("downloads");
+    let job = Job::new(
+        mod_id,
+        GbFile {
+            id: target_file.id,
+            url: target_file.download_url.clone(),
+            md5: target_file.md5.clone(),
+            size: target_file.size,
+            name: target_file.name.clone(),
+        },
+        staging_dir,
+        std_urls,
+        mirror_urls,
+        download_mode,
+    );
+
+    let downloader = state.downloader.clone();
+    let gb = Arc::clone(&state.gb);
+    let job_id = downloader.enqueue(job);
+
+    tauri::async_runtime::spawn(async move {
+        if let Ok(archive_path) = downloader.wait_job(job_id).await {
+            let meta = build_meta_from_profile(&profile, &target_file, now_epoch_secs());
+            let import_src = archive_path.clone();
+            let import_mods_dir = mods_dir.clone();
+            let imported = tokio::task::spawn_blocking(move || {
+                library::import::import_archive_or_dir(&import_mods_dir, &import_src, Some(meta))
+            })
+            .await;
+            let _ = tokio::fs::remove_file(&archive_path).await;
+
+            if let Ok(Ok(entry)) = imported {
+                if entry.preview_path.is_none()
+                    && let Some(preview_url) = profile.preview_urls.first()
+                {
+                    download_preview_best_effort(&entry.path, preview_url).await;
+                }
+                let _ = gb.invalidate_mdate_cache(mod_id);
+                let _ = app.emit("library://changed", ());
+            }
+        }
+    });
+
+    Ok(job_id)
+}
+
+#[tauri::command]
+pub fn cancel_download(state: State<'_, AppState>, job_id: u64) -> Result<(), String> {
+    state.downloader.cancel(job_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn update_mod(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+) -> Result<LibraryModDto, String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    let download_mode = {
+        let store = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        store.settings.download_mode
+    };
+
+    let scan_dir = mods_dir.clone();
+    let target_id = id.replace('\\', "/");
+    let existing = tokio::task::spawn_blocking(move || {
+        library::scan(&scan_dir).map(|all| all.into_iter().find(|e| e.id == target_id))
+    })
+    .await
+    .map_err(|e| format!("scan task failed: {e}"))?
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| format!("Mod not found: {id}"))?;
+
+    let existing_meta = existing
+        .meta
+        .as_ref()
+        .ok_or_else(|| format!("Mod {id} has no .zmm.json metadata"))?;
+    let gb_id = existing_meta
+        .gb_id
+        .ok_or_else(|| format!("Mod {id} has no GameBanana mod id"))?;
+
+    let profile = state.gb.profile(gb_id).await.map_err(|e| e.to_string())?;
+    let item_date = ItemDate {
+        mod_id: gb_id,
+        profile_url: Some(profile.profile_url.clone()),
+        mdate: profile.date_modified,
+        files: profile.files.clone(),
+    };
+
+    let target_file = updates::check_mod_update(existing_meta, &item_date)
+        .or_else(|| {
+            existing_meta.file_name.as_deref().and_then(|name| {
+                let base = updates::upload_base_name(name);
+                profile
+                    .files
+                    .iter()
+                    .find(|f| updates::upload_base_name(&f.name) == base)
+                    .cloned()
+            })
+        })
+        .or_else(|| profile.files.first().cloned())
+        .ok_or_else(|| format!("GameBanana mod {gb_id} has no downloadable files"))?;
+
+    let (std_urls, mirror_urls) = build_download_urls(&state.gb, &target_file).await;
+    let staging_dir = state.app_data_dir.join("downloads");
+    let job = Job::new(
+        gb_id,
+        GbFile {
+            id: target_file.id,
+            url: target_file.download_url.clone(),
+            md5: target_file.md5.clone(),
+            size: target_file.size,
+            name: target_file.name.clone(),
+        },
+        staging_dir,
+        std_urls,
+        mirror_urls,
+        download_mode,
+    );
+
+    let job_id = state.downloader.enqueue(job);
+    let archive_path = state
+        .downloader
+        .wait_job(job_id)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let new_meta = build_meta_from_profile(&profile, &target_file, now_epoch_secs());
+    let update_mods_dir = mods_dir.clone();
+    let update_id = id.clone();
+    let update_archive = archive_path.clone();
+    let updated_res = tokio::task::spawn_blocking(move || {
+        library::import::update_in_place(&update_mods_dir, &update_id, &update_archive, new_meta)
+    })
+    .await
+    .map_err(|e| format!("update task failed: {e}"))?;
+    let _ = tokio::fs::remove_file(&archive_path).await;
+    let updated_entry = updated_res.map_err(|e| e.to_string())?;
+
+    let _ = state.gb.invalidate_mdate_cache(gb_id);
+    {
+        let mut cache = state
+            .remote_dates
+            .lock()
+            .map_err(|_| "remote_dates lock poisoned".to_string())?;
+        cache.insert(gb_id, item_date);
+    }
+
+    let updated_ids = updates::refresh_updates_for_state(&state)
+        .await
+        .unwrap_or_default();
+    let _ = app.emit("library://changed", ());
+    let _ = app.emit("updates://changed", updated_ids);
+
+    let all_entries = library::scan(&mods_dir).unwrap_or_default();
+    let active_mods: Vec<(String, PathBuf)> = all_entries
+        .into_iter()
+        .filter(|e| e.enabled && e.id != updated_entry.id)
+        .map(|e| (e.id, e.path))
+        .collect();
+    let mut conflicts_index = state
+        .conflicts
+        .lock()
+        .map_err(|_| "conflicts lock poisoned".to_string())?;
+    let conflicts = conflicts_index
+        .conflicts_for(&updated_entry.path, &active_mods)
+        .unwrap_or_default();
+    let remote_dates = state
+        .remote_dates
+        .lock()
+        .map_err(|_| "remote_dates lock poisoned".to_string())?;
+
+    Ok(to_library_mod_dto(updated_entry, conflicts, &remote_dates))
+}
+
+#[tauri::command]
+pub fn open_mod_folder(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: Option<String>,
+) -> Result<(), String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    let target = match id {
+        Some(mod_id) => {
+            let normalized = mod_id.replace('\\', "/");
+            let entries = library::scan(&mods_dir).map_err(|e| e.to_string())?;
+            entries
+                .into_iter()
+                .find(|e| e.id == normalized)
+                .map(|e| e.path)
+                .ok_or_else(|| format!("Mod not found: {mod_id}"))?
+        }
+        None => mods_dir,
+    };
+
+    let target_str = target.to_string_lossy().into_owned();
+    if app.opener().open_path(&target_str, None::<&str>).is_err() {
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("explorer")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            return Err(format!("Failed to open folder: {target_str}"));
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn check_updates_now(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    updates::refresh_updates_for_state(&state).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn write_mod(mods_dir: &Path, folder: &str, ini_content: &str) {
+        let dir = mods_dir.join(folder);
+        fs::create_dir_all(&dir).expect("create mod dir");
+        fs::write(dir.join("mod.ini"), ini_content).expect("write ini");
+    }
+
+    #[test]
+    fn toggle_mod_in_dir_detects_conflict_and_replaces_when_requested() {
+        let tmp = TempDir::new().expect("tempdir");
+        let mods_dir = tmp.path().join("Mods");
+        let app_data = tmp.path().join("AppData");
+        fs::create_dir_all(&mods_dir).expect("create mods_dir");
+        fs::create_dir_all(&app_data).expect("create app_data");
+
+        write_mod(&mods_dir, "Ellen_Active", "[TextureOverrideBody]\nhash = deadbeef\n");
+        write_mod(
+            &mods_dir,
+            "DISABLED_Ellen_New",
+            "[TextureOverrideBody]\nhash = deadbeef\n",
+        );
+
+        let mut conflicts = ConflictIndex::new();
+        let mut settings = SettingsStore::load(&app_data);
+        let remote_dates = HashMap::new();
+
+        // Without policy -> returns Conflict without modifying disk.
+        let outcome = toggle_mod_in_dir(
+            &mods_dir,
+            &mut conflicts,
+            &mut settings,
+            &remote_dates,
+            "DISABLED_Ellen_New",
+            true,
+            None,
+            None,
+        )
+        .expect("conflict outcome");
+
+        assert!(matches!(outcome, ToggleOutcome::Conflict { ref conflicts } if conflicts.len() == 1));
+        assert!(mods_dir.join("Ellen_Active").is_dir());
+        assert!(mods_dir.join("DISABLED_Ellen_New").is_dir());
+
+        // With ConflictPolicy::Replace -> disables colliding active mod and enables target.
+        let outcome = toggle_mod_in_dir(
+            &mods_dir,
+            &mut conflicts,
+            &mut settings,
+            &remote_dates,
+            "DISABLED_Ellen_New",
+            true,
+            Some(ConflictPolicy::Replace),
+            None,
+        )
+        .expect("replace outcome");
+
+        match outcome {
+            ToggleOutcome::Toggled {
+                mod_entry,
+                disabled_ids,
+            } => {
+                assert!(mod_entry.enabled);
+                assert_eq!(mod_entry.id, "Ellen_New");
+                assert_eq!(disabled_ids, vec!["Ellen_Active".to_string()]);
+            }
+            other => panic!("expected Toggled, got {other:?}"),
+        }
+
+        assert!(mods_dir.join("DISABLED_Ellen_Active").is_dir());
+        assert!(mods_dir.join("Ellen_New").is_dir());
+    }
+
+    #[test]
+    fn settings_write_gate_refuses_to_overwrite_corrupt_json() {
+        let tmp = TempDir::new().expect("tempdir");
+        let settings_path = tmp.path().join("settings.json");
+        fs::write(&settings_path, "{ corrupt json !!!").expect("write corrupt settings");
+
+        let mut store = SettingsStore::load(tmp.path());
+        assert!(store.corrupt);
+        store.settings.download_mode = download::Mode::Default;
+
+        let err = store.save().expect_err("write gate must refuse corrupt overwrite");
+        assert!(err.contains("corrupt"));
+        assert_eq!(
+            fs::read_to_string(&settings_path).expect("read settings"),
+            "{ corrupt json !!!"
+        );
+    }
+}
