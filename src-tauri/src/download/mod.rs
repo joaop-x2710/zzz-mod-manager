@@ -162,13 +162,17 @@ pub fn order_sources(mode: Mode, std: Vec<Url>, probed_fast: Vec<Url>) -> (Vec<U
     }
 }
 
-fn host_allowed(url: &Url) -> bool {
-    let Some(host) = url.host_str() else { return false };
+pub(crate) fn host_allowed(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
     #[cfg(test)]
-    if host == "127.0.0.1" || host == "localhost" {
+    if (host == "127.0.0.1" || host == "localhost")
+        && (url.scheme() == "http" || url.scheme() == "https")
+    {
         return true;
     }
-    host == "gamebanana.com" || host.ends_with(".gamebanana.com")
+    url.scheme() == "https" && (host == "gamebanana.com" || host.ends_with(".gamebanana.com"))
 }
 
 fn build_client(cfg: &DownloadConfig, http1_only: bool) -> reqwest::Client {
@@ -193,14 +197,18 @@ fn build_client(cfg: &DownloadConfig, http1_only: bool) -> reqwest::Client {
 
 /// Parallel HEAD probes (max 3 candidates, 5s). Returns 2xx responders, fastest first.
 pub async fn probe_mirrors(client: &reqwest::Client, candidates: Vec<Url>, timeout: Duration) -> Vec<Url> {
-    let probes = candidates.into_iter().take(MAX_MIRROR_PROBES).map(|url| async move {
-        let started = Instant::now();
-        let ok = matches!(
-            tokio::time::timeout(timeout, client.head(url.clone()).send()).await,
-            Ok(Ok(r)) if r.status().is_success()
-        );
-        ok.then(|| (started.elapsed(), url))
-    });
+    let probes = candidates
+        .into_iter()
+        .filter(host_allowed)
+        .take(MAX_MIRROR_PROBES)
+        .map(|url| async move {
+            let started = Instant::now();
+            let ok = matches!(
+                tokio::time::timeout(timeout, client.head(url.clone()).send()).await,
+                Ok(Ok(r)) if r.status().is_success()
+            );
+            ok.then(|| (started.elapsed(), url))
+        });
     let mut ok: Vec<_> = futures::future::join_all(probes).await.into_iter().flatten().collect();
     ok.sort_by_key(|(t, _)| *t);
     ok.into_iter().map(|(_, u)| u).collect()
@@ -524,6 +532,20 @@ impl Inner {
         tokio::fs::create_dir_all(&job.dest_dir).await?;
         let dest = job.dest_dir.join(name);
 
+        let res = self.run_job_inner(job, &dest, rep, cancel).await;
+        if res.is_err() {
+            cleanup(&with_suffix(&dest, ".partial"), &with_suffix(&dest, ".partial.meta")).await;
+        }
+        res
+    }
+
+    async fn run_job_inner(
+        &self,
+        job: &Job,
+        dest: &Path,
+        rep: &Reporter,
+        cancel: &CancelToken,
+    ) -> JobResult {
         let (primary, mut late_candidates) = match job.mode {
             Mode::Automatic => {
                 rep.set_status(DownloadStatus::Probing);
@@ -559,15 +581,15 @@ impl Inner {
             }
             let url = queue[i].clone();
             i += 1;
-            match self.try_source(job, &url, &dest, rep, cancel).await {
-                Ok(()) => return Ok(dest),
+            match self.try_source(job, &url, dest, rep, cancel).await {
+                Ok(()) => return Ok(dest.to_path_buf()),
                 Err(DownloadError::Cancelled) => return Err(DownloadError::Cancelled),
                 Err(e) => {
                     last_err = e;
                     let more = i < queue.len() || (!tried_late && !late_candidates.is_empty());
                     if more {
                         // Never mix bytes from different servers.
-                        cleanup(&with_suffix(&dest, ".partial"), &with_suffix(&dest, ".partial.meta")).await;
+                        cleanup(&with_suffix(dest, ".partial"), &with_suffix(dest, ".partial.meta")).await;
                     }
                 }
             }
@@ -582,6 +604,9 @@ impl Inner {
         rep: &Reporter,
         cancel: &CancelToken,
     ) -> Result<(), DownloadError> {
+        if !host_allowed(url) {
+            return Err(DownloadError::Network(format!("host not allowed: {}", url)));
+        }
         let partial = with_suffix(dest, ".partial");
         let meta = with_suffix(dest, ".partial.meta");
         rep.set_source(url.host_str().unwrap_or(""));
@@ -986,5 +1011,56 @@ mod tests {
         let id = m.enqueue(job(dir.path(), &data, vec![url(port, "/big")], vec![], Mode::Default));
         assert!(std::fs::read(m.wait_job(id).await.unwrap()).unwrap() == data);
         assert_eq!(st.ranged.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn host_allowed_enforces_https_and_gamebanana_domain() {
+        assert!(host_allowed(&Url::parse("https://gamebanana.com/dl/1").unwrap()));
+        assert!(host_allowed(&Url::parse("https://files.gamebanana.com/mods/a.zip").unwrap()));
+        assert!(!host_allowed(&Url::parse("http://gamebanana.com/dl/1").unwrap()));
+        assert!(!host_allowed(&Url::parse("https://notgamebanana.com/a.zip").unwrap()));
+        assert!(!host_allowed(&Url::parse("ftp://files.gamebanana.com/a.zip").unwrap()));
+        assert!(host_allowed(&Url::parse("http://127.0.0.1:8080/a").unwrap()));
+        assert!(host_allowed(&Url::parse("http://localhost:8080/a").unwrap()));
+    }
+
+    #[tokio::test]
+    async fn disallowed_host_is_rejected_without_network_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = DownloadManager::with_config(fast_cfg());
+        let evil = Url::parse("https://evil.example.com/mod.zip").unwrap();
+        let id = m.enqueue(job(dir.path(), b"abc", vec![evil], vec![], Mode::Default));
+        let err = m.wait_job(id).await.unwrap_err();
+        assert!(matches!(err, DownloadError::Network(msg) if msg.contains("host not allowed")));
+    }
+
+    #[tokio::test]
+    async fn cancel_cleans_up_partial_and_meta() {
+        let dir = tempfile::tempdir().unwrap();
+        let partial = dir.path().join("mod.zip.partial");
+        let meta = dir.path().join("mod.zip.partial.meta");
+        std::fs::write(&partial, b"stale").unwrap();
+        std::fs::write(&meta, b"{}").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _hold = tokio::spawn(async move {
+            let Ok((sock, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            drop(sock);
+        });
+
+        let mut cfg = fast_cfg();
+        cfg.read_timeout = Duration::from_secs(10);
+        let m = DownloadManager::with_config(cfg);
+        let id = m.enqueue(job(dir.path(), b"abc", vec![url(port, "/hang")], vec![], Mode::Default));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        m.cancel(id);
+        let err = m.wait_job(id).await.unwrap_err();
+        assert!(matches!(err, DownloadError::Cancelled));
+        assert!(!partial.exists());
+        assert!(!meta.exists());
     }
 }

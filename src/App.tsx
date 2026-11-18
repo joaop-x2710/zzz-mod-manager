@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -43,6 +43,13 @@ interface Notice {
   text: string;
 }
 
+interface DownloadImportError {
+  job_id: number;
+  mod_id: number;
+  file_name: string;
+  error: string;
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("library");
   const [settings, setSettings] = useState<SettingsDto>({
@@ -66,6 +73,7 @@ export function App() {
   const [profileModId, setProfileModId] = useState<number | null>(null);
   const [profileData, setProfileData] = useState<ModProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const profileReqIdRef = useRef(0);
 
   const [jobs, setJobs] = useState<DownloadProgress[]>([]);
   const [windowDropActive, setWindowDropActive] = useState(false);
@@ -113,6 +121,7 @@ export function App() {
   // Backend Tauri events + window file drag-and-drop
   useEffect(() => {
     let unlistenProgress: (() => void) | undefined;
+    let unlistenImportError: (() => void) | undefined;
     let unlistenLibrary: (() => void) | undefined;
     let unlistenUpdates: (() => void) | undefined;
     let unlistenDragDrop: (() => void) | undefined;
@@ -130,6 +139,18 @@ export function App() {
     }).then((fn) => {
       if (disposed) fn();
       else unlistenProgress = fn;
+    });
+
+    void listen<DownloadImportError>("download://import_error", (event) => {
+      const { file_name, error } = event.payload;
+      reportError(
+        file_name
+          ? `Failed to import ${file_name}: ${error}`
+          : `Failed to import downloaded mod: ${error}`,
+      );
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenImportError = fn;
     });
 
     void listen("library://changed", () => {
@@ -178,6 +199,7 @@ export function App() {
     return () => {
       disposed = true;
       unlistenProgress?.();
+      unlistenImportError?.();
       unlistenLibrary?.();
       unlistenUpdates?.();
       unlistenDragDrop?.();
@@ -381,17 +403,22 @@ export function App() {
 
   const handleOpenProfile = useCallback(
     async (modId: number) => {
+      const reqId = ++profileReqIdRef.current;
       setProfileModId(modId);
       setProfileData(null);
       setProfileLoading(true);
       try {
         const data = await gbProfile(modId);
+        if (profileReqIdRef.current !== reqId) return;
         setProfileData(data);
       } catch (err) {
+        if (profileReqIdRef.current !== reqId) return;
         reportError(formatError(err));
         setProfileModId(null);
       } finally {
-        setProfileLoading(false);
+        if (profileReqIdRef.current === reqId) {
+          setProfileLoading(false);
+        }
       }
     },
     [reportError],
@@ -546,8 +573,10 @@ export function App() {
         isInstalled={profileModId !== null && installedGbIds.has(profileModId)}
         modsDirExists={settings.mods_dir_exists}
         onClose={() => {
+          profileReqIdRef.current += 1;
           setProfileModId(null);
           setProfileData(null);
+          setProfileLoading(false);
         }}
         onDownload={handleDownload}
       />

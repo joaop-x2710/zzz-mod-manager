@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "../i18n";
 import type { Category, ModSummary, Page, SortOption } from "../types/ipc";
 import { gbList } from "../api/tauri";
@@ -27,36 +27,45 @@ export function BrowseView({
 
   // Debounce live typing into searchApplied.
   useEffect(() => {
+    const next = searchDraft.trim();
+    if (next === searchApplied) return;
     const timer = window.setTimeout(() => {
-      setSearchApplied((prev) => {
-        const next = searchDraft.trim();
-        if (prev !== next) setPage(1);
-        return next;
-      });
+      setSearchApplied(next);
+      setPage(1);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [searchDraft]);
-
-  const fetchList = useCallback(async () => {
-    setLoading(true);
-    try {
-      const result = await gbList(
-        selectedCategoryId,
-        page,
-        sort,
-        searchApplied.length > 0 ? searchApplied : null,
-      );
-      setData(result);
-    } catch (err) {
-      onError(formatError(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedCategoryId, page, sort, searchApplied, onError]);
+  }, [searchDraft, searchApplied]);
 
   useEffect(() => {
-    void fetchList();
-  }, [fetchList]);
+    let cancelled = false;
+    setLoading(true);
+
+    void gbList(
+      selectedCategoryId,
+      page,
+      sort,
+      searchApplied.length > 0 ? searchApplied : null,
+    )
+      .then((result) => {
+        if (!cancelled) {
+          setData(result);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          onError(formatError(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCategoryId, page, sort, searchApplied, onError]);
 
   const selectedCategoryName =
     selectedCategoryId === null

@@ -4,8 +4,9 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
@@ -178,11 +179,19 @@ pub enum ToggleOutcome {
     },
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportErrorEvent {
+    pub job_id: u64,
+    pub mod_id: u64,
+    pub file_name: String,
+    pub error: String,
+}
+
 pub struct AppState {
-    pub settings: Mutex<SettingsStore>,
+    pub settings: Arc<Mutex<SettingsStore>>,
     pub gb: Arc<GameBananaClient>,
     pub downloader: DownloadManager,
-    pub conflicts: Mutex<ConflictIndex>,
+    pub conflicts: Arc<Mutex<ConflictIndex>>,
     pub remote_dates: Arc<Mutex<HashMap<u64, ItemDate>>>,
     pub app_data_dir: PathBuf,
 }
@@ -193,10 +202,10 @@ impl AppState {
         let gb = GameBananaClient::new(app_data_dir.join("gb_cache.db"))
             .map_err(|e| e.to_string())?;
         Ok(Self {
-            settings: Mutex::new(settings),
+            settings: Arc::new(Mutex::new(settings)),
             gb: Arc::new(gb),
             downloader: DownloadManager::new(),
-            conflicts: Mutex::new(ConflictIndex::new()),
+            conflicts: Arc::new(Mutex::new(ConflictIndex::new())),
             remote_dates: Arc::new(Mutex::new(HashMap::new())),
             app_data_dir,
         })
@@ -421,7 +430,11 @@ async fn build_download_urls(gb: &GameBananaClient, file: &GbRemoteFile) -> (Vec
 
     let mirror_urls: Vec<Url> = up_servers
         .into_iter()
-        .filter_map(|fs| Url::parse(&format!("https://{}/mods/{}", fs.domain, file.name)).ok())
+        .filter_map(|fs| {
+            let mut u = Url::parse(&format!("https://{}", fs.domain)).ok()?;
+            u.path_segments_mut().ok()?.push("mods").push(&file.name);
+            (u.scheme() == "https" && download::host_allowed(&u)).then_some(u)
+        })
         .collect();
 
     let mut std_urls = Vec::new();
@@ -431,6 +444,8 @@ async fn build_download_urls(gb: &GameBananaClient, file: &GbRemoteFile) -> (Vec
         format!("https://gamebanana.com/dl/{}", file.id),
     ] {
         if let Ok(u) = Url::parse(&raw)
+            && u.scheme() == "https"
+            && download::host_allowed(&u)
             && seen.insert(u.as_str().to_string())
         {
             std_urls.push(u);
@@ -460,16 +475,61 @@ fn build_meta_from_profile(
     }
 }
 
+const MAX_PREVIEW_BYTES: usize = 15 * 1024 * 1024;
+const MAX_PREVIEW_REDIRECTS: usize = 5;
+
 async fn download_preview_best_effort(mod_dir: &Path, preview_url: &str) {
-    let Ok(resp) = reqwest::get(preview_url).await else {
+    let Ok(url) = Url::parse(preview_url) else {
+        return;
+    };
+    if url.scheme() != "https" || !download::host_allowed(&url) {
+        return;
+    }
+
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_PREVIEW_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if attempt.url().scheme() == "https" && download::host_allowed(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("redirect to a host that is not allowed")
+        }
+    });
+
+    let Ok(client) = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .redirect(policy)
+        .build()
+    else {
+        return;
+    };
+
+    let Ok(resp) = client.get(url).send().await else {
         return;
     };
     if !resp.status().is_success() {
         return;
     }
-    let Ok(bytes) = resp.bytes().await else {
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_PREVIEW_BYTES as u64)
+    {
         return;
-    };
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else {
+            return;
+        };
+        if bytes.len().saturating_add(chunk.len()) > MAX_PREVIEW_BYTES {
+            return;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
     if !bytes.is_empty() {
         let _ = tokio::fs::write(mod_dir.join("preview.jpg"), &bytes).await;
     }
@@ -546,32 +606,37 @@ pub fn set_conflict_policy(
 }
 
 #[tauri::command]
-pub fn list_library(state: State<'_, AppState>) -> Result<Vec<LibraryModDto>, String> {
-    let mods_dir = {
-        let store = state
-            .settings
+pub async fn list_library(state: State<'_, AppState>) -> Result<Vec<LibraryModDto>, String> {
+    let settings = Arc::clone(&state.settings);
+    let conflicts = Arc::clone(&state.conflicts);
+    let remote_dates = Arc::clone(&state.remote_dates);
+
+    tokio::task::spawn_blocking(move || {
+        let mods_dir = {
+            let store = settings
+                .lock()
+                .map_err(|_| "settings lock poisoned".to_string())?;
+            store.settings.mods_dir.clone()
+        };
+        let Some(mods_dir) = mods_dir else {
+            return Ok(Vec::new());
+        };
+
+        let mut conflicts = conflicts
             .lock()
-            .map_err(|_| "settings lock poisoned".to_string())?;
-        store.settings.mods_dir.clone()
-    };
-    let Some(mods_dir) = mods_dir else {
-        return Ok(Vec::new());
-    };
+            .map_err(|_| "conflicts lock poisoned".to_string())?;
+        let remote_dates = remote_dates
+            .lock()
+            .map_err(|_| "remote_dates lock poisoned".to_string())?;
 
-    let mut conflicts = state
-        .conflicts
-        .lock()
-        .map_err(|_| "conflicts lock poisoned".to_string())?;
-    let remote_dates = state
-        .remote_dates
-        .lock()
-        .map_err(|_| "remote_dates lock poisoned".to_string())?;
-
-    list_library_in_dir(&mods_dir, &mut conflicts, &remote_dates)
+        list_library_in_dir(&mods_dir, &mut conflicts, &remote_dates)
+    })
+    .await
+    .map_err(|e| format!("list_library task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn toggle_mod(
+pub async fn toggle_mod(
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
@@ -580,29 +645,34 @@ pub fn toggle_mod(
     remember: Option<bool>,
 ) -> Result<ToggleOutcome, String> {
     let mods_dir = resolve_mods_dir(&state)?;
-    let mut store = state
-        .settings
-        .lock()
-        .map_err(|_| "settings lock poisoned".to_string())?;
-    let mut conflicts = state
-        .conflicts
-        .lock()
-        .map_err(|_| "conflicts lock poisoned".to_string())?;
-    let remote_dates = state
-        .remote_dates
-        .lock()
-        .map_err(|_| "remote_dates lock poisoned".to_string())?;
+    let settings = Arc::clone(&state.settings);
+    let conflicts = Arc::clone(&state.conflicts);
+    let remote_dates = Arc::clone(&state.remote_dates);
 
-    let outcome = toggle_mod_in_dir(
-        &mods_dir,
-        &mut conflicts,
-        &mut store,
-        &remote_dates,
-        &id,
-        enabled,
-        policy,
-        remember,
-    )?;
+    let outcome = tokio::task::spawn_blocking(move || {
+        let mut store = settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        let mut conflicts = conflicts
+            .lock()
+            .map_err(|_| "conflicts lock poisoned".to_string())?;
+        let remote_dates = remote_dates
+            .lock()
+            .map_err(|_| "remote_dates lock poisoned".to_string())?;
+
+        toggle_mod_in_dir(
+            &mods_dir,
+            &mut conflicts,
+            &mut store,
+            &remote_dates,
+            &id,
+            enabled,
+            policy,
+            remember,
+        )
+    })
+    .await
+    .map_err(|e| format!("toggle_mod task failed: {e}"))??;
 
     if matches!(outcome, ToggleOutcome::Toggled { .. }) {
         let _ = app.emit("library://changed", ());
@@ -611,7 +681,7 @@ pub fn toggle_mod(
 }
 
 #[tauri::command]
-pub fn assign_character(
+pub async fn assign_character(
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
@@ -619,31 +689,38 @@ pub fn assign_character(
     character_id: Option<u32>,
 ) -> Result<LibraryModDto, String> {
     let mods_dir = resolve_mods_dir(&state)?;
-    let entry = library::assign_character(&mods_dir, &id, &character, character_id)
-        .map_err(|e| e.to_string())?;
+    let conflicts = Arc::clone(&state.conflicts);
+    let remote_dates = Arc::clone(&state.remote_dates);
 
-    let all_entries = library::scan(&mods_dir).unwrap_or_default();
-    let active_mods: Vec<(String, PathBuf)> = all_entries
-        .into_iter()
-        .filter(|e| e.enabled && e.id != entry.id)
-        .map(|e| (e.id, e.path))
-        .collect();
+    let dto = tokio::task::spawn_blocking(move || {
+        let entry = library::assign_character(&mods_dir, &id, &character, character_id)
+            .map_err(|e| e.to_string())?;
 
-    let mut conflicts_index = state
-        .conflicts
-        .lock()
-        .map_err(|_| "conflicts lock poisoned".to_string())?;
-    let conflicts = conflicts_index
-        .conflicts_for(&entry.path, &active_mods)
-        .unwrap_or_default();
+        let all_entries = library::scan(&mods_dir).unwrap_or_default();
+        let active_mods: Vec<(String, PathBuf)> = all_entries
+            .into_iter()
+            .filter(|e| e.enabled && e.id != entry.id)
+            .map(|e| (e.id, e.path))
+            .collect();
 
-    let remote_dates = state
-        .remote_dates
-        .lock()
-        .map_err(|_| "remote_dates lock poisoned".to_string())?;
+        let mut conflicts_index = conflicts
+            .lock()
+            .map_err(|_| "conflicts lock poisoned".to_string())?;
+        let conflicts = conflicts_index
+            .conflicts_for(&entry.path, &active_mods)
+            .unwrap_or_default();
+
+        let remote_dates = remote_dates
+            .lock()
+            .map_err(|_| "remote_dates lock poisoned".to_string())?;
+
+        Ok::<_, String>(to_library_mod_dto(entry, conflicts, &remote_dates))
+    })
+    .await
+    .map_err(|e| format!("assign_character task failed: {e}"))??;
 
     let _ = app.emit("library://changed", ());
-    Ok(to_library_mod_dto(entry, conflicts, &remote_dates))
+    Ok(dto)
 }
 
 #[tauri::command]
@@ -735,7 +812,10 @@ pub async fn download(
     };
 
     let (std_urls, mirror_urls) = build_download_urls(&state.gb, &target_file).await;
-    let staging_dir = state.app_data_dir.join("downloads");
+    let staging_dir = state
+        .app_data_dir
+        .join("downloads")
+        .join(format!("job-{:016x}", fastrand::u64(..)));
     let job = Job::new(
         mod_id,
         GbFile {
@@ -745,7 +825,7 @@ pub async fn download(
             size: target_file.size,
             name: target_file.name.clone(),
         },
-        staging_dir,
+        staging_dir.clone(),
         std_urls,
         mirror_urls,
         download_mode,
@@ -766,16 +846,41 @@ pub async fn download(
             .await;
             let _ = tokio::fs::remove_file(&archive_path).await;
 
-            if let Ok(Ok(entry)) = imported {
-                if entry.preview_path.is_none()
-                    && let Some(preview_url) = profile.preview_urls.first()
-                {
-                    download_preview_best_effort(&entry.path, preview_url).await;
+            match imported {
+                Ok(Ok(entry)) => {
+                    if entry.preview_path.is_none()
+                        && let Some(preview_url) = profile.preview_urls.first()
+                    {
+                        download_preview_best_effort(&entry.path, preview_url).await;
+                    }
+                    let _ = gb.invalidate_mdate_cache(mod_id);
+                    let _ = app.emit("library://changed", ());
                 }
-                let _ = gb.invalidate_mdate_cache(mod_id);
-                let _ = app.emit("library://changed", ());
+                Ok(Err(err)) => {
+                    let _ = app.emit(
+                        "download://import_error",
+                        ImportErrorEvent {
+                            job_id,
+                            mod_id,
+                            file_name: target_file.name.clone(),
+                            error: err.to_string(),
+                        },
+                    );
+                }
+                Err(join_err) => {
+                    let _ = app.emit(
+                        "download://import_error",
+                        ImportErrorEvent {
+                            job_id,
+                            mod_id,
+                            file_name: target_file.name.clone(),
+                            error: format!("import task failed: {join_err}"),
+                        },
+                    );
+                }
             }
         }
+        let _ = tokio::fs::remove_dir_all(&staging_dir).await;
     });
 
     Ok(job_id)
@@ -843,7 +948,10 @@ pub async fn update_mod(
         .ok_or_else(|| format!("GameBanana mod {gb_id} has no downloadable files"))?;
 
     let (std_urls, mirror_urls) = build_download_urls(&state.gb, &target_file).await;
-    let staging_dir = state.app_data_dir.join("downloads");
+    let staging_dir = state
+        .app_data_dir
+        .join("downloads")
+        .join(format!("job-{:016x}", fastrand::u64(..)));
     let job = Job::new(
         gb_id,
         GbFile {
@@ -853,18 +961,20 @@ pub async fn update_mod(
             size: target_file.size,
             name: target_file.name.clone(),
         },
-        staging_dir,
+        staging_dir.clone(),
         std_urls,
         mirror_urls,
         download_mode,
     );
 
     let job_id = state.downloader.enqueue(job);
-    let archive_path = state
-        .downloader
-        .wait_job(job_id)
-        .await
-        .map_err(|e| e.to_string())?;
+    let archive_path = match state.downloader.wait_job(job_id).await {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+            return Err(e.to_string());
+        }
+    };
 
     let new_meta = build_meta_from_profile(&profile, &target_file, now_epoch_secs());
     let update_mods_dir = mods_dir.clone();
@@ -874,9 +984,20 @@ pub async fn update_mod(
         library::import::update_in_place(&update_mods_dir, &update_id, &update_archive, new_meta)
     })
     .await
-    .map_err(|e| format!("update task failed: {e}"))?;
+    .map_err(|e| format!("update task failed: {e}"));
     let _ = tokio::fs::remove_file(&archive_path).await;
-    let updated_entry = updated_res.map_err(|e| e.to_string())?;
+    let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+    let mut updated_entry = updated_res?.map_err(|e| e.to_string())?;
+
+    if updated_entry.preview_path.is_none()
+        && let Some(preview_url) = profile.preview_urls.first()
+    {
+        download_preview_best_effort(&updated_entry.path, preview_url).await;
+        let preview_path = updated_entry.path.join("preview.jpg");
+        if preview_path.is_file() {
+            updated_entry.preview_path = Some(preview_path);
+        }
+    }
 
     let _ = state.gb.invalidate_mdate_cache(gb_id);
     {
@@ -893,44 +1014,46 @@ pub async fn update_mod(
     let _ = app.emit("library://changed", ());
     let _ = app.emit("updates://changed", updated_ids);
 
-    let all_entries = library::scan(&mods_dir).unwrap_or_default();
-    let active_mods: Vec<(String, PathBuf)> = all_entries
-        .into_iter()
-        .filter(|e| e.enabled && e.id != updated_entry.id)
-        .map(|e| (e.id, e.path))
-        .collect();
-    let mut conflicts_index = state
-        .conflicts
-        .lock()
-        .map_err(|_| "conflicts lock poisoned".to_string())?;
-    let conflicts = conflicts_index
-        .conflicts_for(&updated_entry.path, &active_mods)
-        .unwrap_or_default();
-    let remote_dates = state
-        .remote_dates
-        .lock()
-        .map_err(|_| "remote_dates lock poisoned".to_string())?;
+    let conflicts_arc = Arc::clone(&state.conflicts);
+    let remote_dates_arc = Arc::clone(&state.remote_dates);
+    tokio::task::spawn_blocking(move || {
+        let all_entries = library::scan(&mods_dir).unwrap_or_default();
+        let active_mods: Vec<(String, PathBuf)> = all_entries
+            .into_iter()
+            .filter(|e| e.enabled && e.id != updated_entry.id)
+            .map(|e| (e.id, e.path))
+            .collect();
+        let mut conflicts_index = conflicts_arc
+            .lock()
+            .map_err(|_| "conflicts lock poisoned".to_string())?;
+        let conflicts = conflicts_index
+            .conflicts_for(&updated_entry.path, &active_mods)
+            .unwrap_or_default();
+        let remote_dates = remote_dates_arc
+            .lock()
+            .map_err(|_| "remote_dates lock poisoned".to_string())?;
 
-    Ok(to_library_mod_dto(updated_entry, conflicts, &remote_dates))
+        Ok(to_library_mod_dto(updated_entry, conflicts, &remote_dates))
+    })
+    .await
+    .map_err(|e| format!("update_mod scan task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn open_mod_folder(
+pub async fn open_mod_folder(
     state: State<'_, AppState>,
     app: AppHandle,
     id: Option<String>,
 ) -> Result<(), String> {
     let mods_dir = resolve_mods_dir(&state)?;
     let target = match id {
-        Some(mod_id) => {
-            let normalized = mod_id.replace('\\', "/");
-            let entries = library::scan(&mods_dir).map_err(|e| e.to_string())?;
-            entries
-                .into_iter()
-                .find(|e| e.id == normalized)
-                .map(|e| e.path)
-                .ok_or_else(|| format!("Mod not found: {mod_id}"))?
-        }
+        Some(mod_id) => tokio::task::spawn_blocking(move || {
+            library::resolve_mod_path(&mods_dir, &mod_id)
+                .map(|(p, _)| p)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("open_mod_folder task failed: {e}"))??,
         None => mods_dir,
     };
 
@@ -1049,5 +1172,13 @@ mod tests {
             fs::read_to_string(&settings_path).expect("read settings"),
             "{ corrupt json !!!"
         );
+    }
+
+    #[tokio::test]
+    async fn download_preview_best_effort_rejects_disallowed_urls() {
+        let tmp = TempDir::new().expect("tempdir");
+        download_preview_best_effort(tmp.path(), "http://images.gamebanana.com/img.jpg").await;
+        download_preview_best_effort(tmp.path(), "https://evil.example.com/img.jpg").await;
+        assert!(!tmp.path().join("preview.jpg").exists());
     }
 }

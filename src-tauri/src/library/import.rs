@@ -169,6 +169,11 @@ fn extract_zip(src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> 
         let entry = archive
             .by_index_raw(i)
             .map_err(|e| LibraryError::Archive(e.to_string()))?;
+        if let Some(mode) = entry.unix_mode()
+            && (mode & 0o170000) == 0o120000
+        {
+            return Err(LibraryError::PathTraversal(entry.name().to_string()));
+        }
         let rel = validate_archive_entry_path(entry.name())?;
         validated_paths.push(rel);
     }
@@ -251,9 +256,10 @@ fn extract_rar(src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> 
         .read_header()
         .map_err(|e| LibraryError::Archive(e.to_string()))?
     {
-        let rel = {
-            let raw = header.entry().filename.to_string_lossy();
-            validate_archive_entry_path(&raw)?
+        let (raw_name, rel) = {
+            let raw = header.entry().filename.to_string_lossy().into_owned();
+            let rel = validate_archive_entry_path(&raw)?;
+            (raw, rel)
         };
         if rel.as_os_str().is_empty() {
             archive = header
@@ -274,6 +280,12 @@ fn extract_rar(src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> 
             archive = header
                 .extract_to(&out_path)
                 .map_err(|e| LibraryError::Archive(e.to_string()))?;
+            let meta = fs::symlink_metadata(&out_path)?;
+            if meta.file_type().is_symlink() {
+                let _ = fs::remove_file(&out_path);
+                let _ = fs::remove_dir(&out_path);
+                return Err(LibraryError::PathTraversal(raw_name));
+            }
         }
     }
 
@@ -934,5 +946,22 @@ mod tests {
             fs::read_to_string(mod_dir.join("ellen.ini")).expect("read updated ini"),
             "\u{FEFF}[Constants]\r\nglobal persist $outfit = 2  ; 0=default, 2=maid\r\n"
         );
+    }
+
+    #[test]
+    fn zip_with_unix_symlink_is_rejected() {
+        let tmp = TempDir::new().expect("temp dir");
+        let mods_dir = tmp.path().join("Mods");
+        let zip_path = tmp.path().join("symlink.zip");
+
+        let file = File::create(&zip_path).expect("create zip");
+        let mut zip = ZipWriter::new(file);
+        zip.add_symlink("evil_link", "/etc/passwd", SimpleFileOptions::default())
+            .expect("add symlink");
+        zip.finish().expect("finish zip");
+
+        let err = import_archive_or_dir(&mods_dir, &zip_path, None)
+            .expect_err("must reject unix symlink entry");
+        assert!(matches!(err, LibraryError::PathTraversal(_)));
     }
 }

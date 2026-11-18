@@ -147,7 +147,8 @@ export function LibraryView({
     setDropTargetChar(null);
     setDraggingModId(null);
     if (!modId) return;
-    onAssignCharacter(modId, targetChar, null);
+    const catId = knownCharacterCategories.get(targetChar) ?? null;
+    onAssignCharacter(modId, targetChar, catId);
   };
 
   const previewSrc =

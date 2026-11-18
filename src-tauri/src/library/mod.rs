@@ -209,7 +209,10 @@ fn discover_preview(mod_dir: &Path, meta: Option<&ZmmMeta>) -> Option<PathBuf> {
         && is_safe_relative_subpath(preview_rel)
     {
         let candidate = mod_dir.join(preview_rel);
-        if candidate.is_file() {
+        if has_image_extension(&candidate)
+            && fs::symlink_metadata(&candidate)
+                .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+        {
             return Some(candidate);
         }
     }
@@ -580,5 +583,17 @@ mod tests {
             fs::read_to_string(mod_dir.join(".zmm.json")).expect("read corrupt"),
             "{ invalid json"
         );
+    }
+
+    #[test]
+    fn discover_preview_requires_image_extension_for_meta_preview() {
+        let tmp = TempDir::new().expect("temp dir");
+        let mod_dir = tmp.path();
+        fs::write(mod_dir.join("notes.txt"), "not an image").expect("write txt");
+        let meta = ZmmMeta {
+            preview: Some("notes.txt".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(discover_preview(mod_dir, Some(&meta)), None);
     }
 }
