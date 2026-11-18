@@ -1,1 +1,801 @@
 pub mod types;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use reqwest::header::RETRY_AFTER;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+
+pub use types::*;
+
+const USER_AGENT: &str =
+    "zzz-mod-manager/0.1.0 (+https://github.com/joaop-x2710/zzz-mod-manager)";
+const API_V11_BASE: &str = "https://gamebanana.com/apiv11";
+const CORE_ITEM_DATA_URL: &str = "https://api.gamebanana.com/Core/Item/Data";
+
+const MAX_CONCURRENT_REQUESTS: usize = 4;
+const RATE_LIMIT_MAX_REQUESTS: usize = 10;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(1);
+const MAX_RETRIES: u32 = 3;
+const DEFAULT_TTL_SECS: i64 = 10 * 60;
+const LONG_TTL_SECS: i64 = 6 * 60 * 60;
+const BULK_MDATE_CHUNK_SIZE: usize = 50;
+
+pub(crate) struct RateLimiter {
+    max_requests: usize,
+    window: Duration,
+    timestamps: AsyncMutex<VecDeque<tokio::time::Instant>>,
+}
+
+impl RateLimiter {
+    pub(crate) fn new(max_requests: usize, window: Duration) -> Self {
+        Self {
+            max_requests,
+            window,
+            timestamps: AsyncMutex::new(VecDeque::with_capacity(max_requests)),
+        }
+    }
+
+    pub(crate) async fn acquire(&self) {
+        loop {
+            let wait_until = {
+                let mut queue = self.timestamps.lock().await;
+                let now = tokio::time::Instant::now();
+                while let Some(&oldest) = queue.front() {
+                    if now.saturating_duration_since(oldest) >= self.window {
+                        queue.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                if queue.len() < self.max_requests {
+                    queue.push_back(now);
+                    return;
+                }
+                queue[0] + self.window + Duration::from_millis(1)
+            };
+            tokio::time::sleep_until(wait_until).await;
+        }
+    }
+}
+
+enum CacheLookup<T> {
+    Fresh(T),
+    Stale(T),
+    Miss,
+}
+
+pub struct GameBananaClient {
+    http: reqwest::Client,
+    db: Mutex<Connection>,
+    semaphore: Arc<Semaphore>,
+    rate_limiter: Arc<RateLimiter>,
+    apiv11_base: String,
+    core_item_data_url: String,
+    base_backoff: Duration,
+}
+
+impl GameBananaClient {
+    pub fn new(cache_db_path: PathBuf) -> Result<Self, GbError> {
+        Self::with_endpoints(
+            cache_db_path,
+            API_V11_BASE.to_string(),
+            CORE_ITEM_DATA_URL.to_string(),
+            Duration::from_secs(1),
+        )
+    }
+
+    fn with_endpoints(
+        cache_db_path: PathBuf,
+        apiv11_base: String,
+        core_item_data_url: String,
+        base_backoff: Duration,
+    ) -> Result<Self, GbError> {
+        if let Some(parent) = cache_db_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let conn = Connection::open(&cache_db_path)?;
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            CREATE TABLE IF NOT EXISTS gb_cache (
+                cache_key TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL,
+                ttl_secs INTEGER NOT NULL
+            );
+            ",
+        )?;
+
+        let http = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .gzip(true)
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(30))
+            .build()?;
+
+        Ok(Self {
+            http,
+            db: Mutex::new(conn),
+            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+            rate_limiter: Arc::new(RateLimiter::new(
+                RATE_LIMIT_MAX_REQUESTS,
+                RATE_LIMIT_WINDOW,
+            )),
+            apiv11_base,
+            core_item_data_url,
+            base_backoff,
+        })
+    }
+
+    pub async fn characters(&self) -> Result<Vec<Category>, GbError> {
+        let key = format!("categories:{CHARACTER_SKINS_CATEGORY_ID}");
+        let url = format!("{}/Mod/Categories", self.apiv11_base);
+        let query = vec![
+            (
+                "_idCategoryRow".to_string(),
+                CHARACTER_SKINS_CATEGORY_ID.to_string(),
+            ),
+            ("_sSort".to_string(), "a_to_z".to_string()),
+        ];
+
+        self.cached_fetch(&key, DEFAULT_TTL_SECS, || async {
+            let body = self.get_with_retry(&url, &query).await?;
+            parse_categories(&body)
+        })
+        .await
+    }
+
+    pub async fn list_mods(
+        &self,
+        cat: Option<u32>,
+        page: u32,
+        sort: Sort,
+        search: Option<&str>,
+    ) -> Result<Page<ModSummary>, GbError> {
+        let page = page.max(1);
+        let search_trimmed = search.map(str::trim).filter(|s| !s.is_empty());
+        let key = format!(
+            "mods:cat={}:page={page}:sort={}:q={}",
+            cat.map(|c| c.to_string()).unwrap_or_default(),
+            sort.cache_key(),
+            search_trimmed.unwrap_or("")
+        );
+
+        self.cached_fetch(&key, DEFAULT_TTL_SECS, || async {
+            if let Some(q) = search_trimmed {
+                // apiv11/Mod/Index ignores _sName/_sSearchString; Subfeed handles title search.
+                let url = format!("{}/Game/{ZZZ_GAME_ID}/Subfeed", self.apiv11_base);
+                let query = vec![
+                    ("_nPerpage".to_string(), "15".to_string()),
+                    ("_nPage".to_string(), page.to_string()),
+                    ("_sSort".to_string(), sort.as_subfeed_sort().to_string()),
+                    ("_sName".to_string(), q.to_string()),
+                ];
+                let body = self.get_with_retry(&url, &query).await?;
+                let mut parsed = parse_mod_index(&body, page)?;
+                if let Some(cat_id) = cat {
+                    parsed.records.retain(|m| m.category_id == Some(cat_id));
+                }
+                Ok(parsed)
+            } else {
+                let url = format!("{}/Mod/Index", self.apiv11_base);
+                let mut query = vec![
+                    ("_nPerpage".to_string(), "15".to_string()),
+                    ("_nPage".to_string(), page.to_string()),
+                    (
+                        "_aFilters[Generic_Game]".to_string(),
+                        ZZZ_GAME_ID.to_string(),
+                    ),
+                    ("_sSort".to_string(), sort.as_index_sort().to_string()),
+                ];
+                if let Some(cat_id) = cat {
+                    query.push((
+                        "_aFilters[Generic_Category]".to_string(),
+                        cat_id.to_string(),
+                    ));
+                }
+                let body = self.get_with_retry(&url, &query).await?;
+                parse_mod_index(&body, page)
+            }
+        })
+        .await
+    }
+
+    pub async fn profile(&self, mod_id: u64) -> Result<ModProfile, GbError> {
+        let key = format!("profile:{mod_id}");
+        let url = format!("{}/Mod/{mod_id}/ProfilePage", self.apiv11_base);
+
+        self.cached_fetch(&key, DEFAULT_TTL_SECS, || async {
+            let body = self.get_with_retry(&url, &[]).await?;
+            parse_mod_profile(&body)
+        })
+        .await
+    }
+
+    pub async fn fileservers(&self) -> Result<Vec<FileServer>, GbError> {
+        let key = "fileservers:page=1";
+        let url = format!("{}/Util/Fileservers", self.apiv11_base);
+        let query = vec![("_nPage".to_string(), "1".to_string())];
+
+        self.cached_fetch(key, LONG_TTL_SECS, || async {
+            let body = self.get_with_retry(&url, &query).await?;
+            parse_fileservers(&body)
+        })
+        .await
+    }
+
+    pub async fn bulk_mdate(&self, ids: &[u64]) -> Result<Vec<ItemDate>, GbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let now = now_epoch_secs();
+        let mut unique_ids = Vec::with_capacity(ids.len());
+        let mut seen = HashSet::with_capacity(ids.len());
+        for &id in ids {
+            if seen.insert(id) {
+                unique_ids.push(id);
+            }
+        }
+
+        let mut resolved: HashMap<u64, ItemDate> = HashMap::with_capacity(unique_ids.len());
+        let mut stale: HashMap<u64, ItemDate> = HashMap::new();
+        let mut to_fetch = Vec::new();
+
+        for id in &unique_ids {
+            let key = format!("mdate:{id}");
+            match self.cache_get::<ItemDate>(&key, now)? {
+                CacheLookup::Fresh(item) => {
+                    resolved.insert(*id, item);
+                }
+                CacheLookup::Stale(item) => {
+                    stale.insert(*id, item);
+                    to_fetch.push(*id);
+                }
+                CacheLookup::Miss => {
+                    to_fetch.push(*id);
+                }
+            }
+        }
+
+        for chunk in to_fetch.chunks(BULK_MDATE_CHUNK_SIZE) {
+            let mut query = Vec::with_capacity(chunk.len() * 3);
+            for id in chunk {
+                query.push(("itemtype[]".to_string(), "Mod".to_string()));
+                query.push(("itemid[]".to_string(), id.to_string()));
+                query.push((
+                    "fields[]".to_string(),
+                    "Url().sProfileUrl(),mdate,Files().aFiles()".to_string(),
+                ));
+            }
+
+            let fetch_result = async {
+                let body = self
+                    .get_with_retry(&self.core_item_data_url, &query)
+                    .await?;
+                parse_core_item_data(chunk, &body)
+            }
+            .await;
+
+            match fetch_result {
+                Ok(items) => {
+                    let fetched_at = now_epoch_secs();
+                    for item in items {
+                        let key = format!("mdate:{}", item.mod_id);
+                        self.cache_put(&key, &item, fetched_at, LONG_TTL_SECS)?;
+                        resolved.insert(item.mod_id, item);
+                    }
+                }
+                Err(err) => {
+                    if chunk.iter().all(|id| stale.contains_key(id)) {
+                        for id in chunk {
+                            if let Some(item) = stale.remove(id) {
+                                resolved.insert(*id, item);
+                            }
+                        }
+                    } else {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+
+        let mut result = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(item) = resolved.get(id) {
+                result.push(item.clone());
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn invalidate_mdate_cache(&self, mod_id: u64) -> Result<(), GbError> {
+        let key = format!("mdate:{mod_id}");
+        let conn = self.db.lock().map_err(|_| GbError::LockPoisoned)?;
+        conn.execute("DELETE FROM gb_cache WHERE cache_key = ?1", params![key])?;
+        Ok(())
+    }
+
+    async fn cached_fetch<T, F, Fut>(&self, key: &str, ttl_secs: i64, fetch: F) -> Result<T, GbError>
+    where
+        T: Serialize + DeserializeOwned,
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<T, GbError>>,
+    {
+        let now = now_epoch_secs();
+        let stale = match self.cache_get::<T>(key, now)? {
+            CacheLookup::Fresh(val) => return Ok(val),
+            CacheLookup::Stale(val) => Some(val),
+            CacheLookup::Miss => None,
+        };
+
+        match fetch().await {
+            Ok(fresh) => {
+                self.cache_put(key, &fresh, now_epoch_secs(), ttl_secs)?;
+                Ok(fresh)
+            }
+            Err(err) => match stale {
+                Some(fallback) => Ok(fallback),
+                None => Err(err),
+            },
+        }
+    }
+
+    fn cache_get<T: DeserializeOwned>(
+        &self,
+        key: &str,
+        now: i64,
+    ) -> Result<CacheLookup<T>, GbError> {
+        let row: Option<(String, i64, i64)> = {
+            let conn = self.db.lock().map_err(|_| GbError::LockPoisoned)?;
+            conn.query_row(
+                "SELECT payload, fetched_at, ttl_secs FROM gb_cache WHERE cache_key = ?1",
+                params![key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+        };
+
+        let Some((payload, fetched_at, ttl_secs)) = row else {
+            return Ok(CacheLookup::Miss);
+        };
+
+        let Ok(value) = serde_json::from_str::<T>(&payload) else {
+            return Ok(CacheLookup::Miss);
+        };
+
+        if now.saturating_sub(fetched_at) < ttl_secs {
+            Ok(CacheLookup::Fresh(value))
+        } else {
+            Ok(CacheLookup::Stale(value))
+        }
+    }
+
+    fn cache_put<T: Serialize>(
+        &self,
+        key: &str,
+        value: &T,
+        fetched_at: i64,
+        ttl_secs: i64,
+    ) -> Result<(), GbError> {
+        let payload = serde_json::to_string(value)?;
+        let conn = self.db.lock().map_err(|_| GbError::LockPoisoned)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO gb_cache (cache_key, payload, fetched_at, ttl_secs)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![key, payload, fetched_at, ttl_secs],
+        )?;
+        Ok(())
+    }
+
+    async fn get_with_retry(
+        &self,
+        url: &str,
+        query: &[(String, String)],
+    ) -> Result<String, GbError> {
+        for attempt in 0..=MAX_RETRIES {
+            self.rate_limiter.acquire().await;
+            let permit = self
+                .semaphore
+                .acquire()
+                .await
+                .map_err(|_| GbError::InvalidInput("HTTP semaphore closed".to_string()))?;
+
+            let mut req = self.http.get(url);
+            if !query.is_empty() {
+                req = req.query(query);
+            }
+            let response = req.send().await;
+
+            match response {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if (status.as_u16() == 429 || status.as_u16() == 503) && attempt < MAX_RETRIES
+                    {
+                        let retry_delay = parse_retry_after(resp.headers().get(RETRY_AFTER))
+                            .unwrap_or_else(|| self.backoff_delay(attempt));
+                        drop(permit);
+                        tokio::time::sleep(retry_delay).await;
+                        continue;
+                    }
+
+                    let body = resp.text().await?;
+                    drop(permit);
+
+                    if !status.is_success() {
+                        let snippet: String = body.chars().take(200).collect();
+                        return Err(GbError::HttpStatus {
+                            status: status.as_u16(),
+                            message: snippet,
+                        });
+                    }
+                    return Ok(body);
+                }
+                Err(err) => {
+                    drop(permit);
+                    return Err(GbError::Http(err));
+                }
+            }
+        }
+
+        Err(GbError::InvalidInput(
+            "Retry loop exited unexpectedly".to_string(),
+        ))
+    }
+
+    fn backoff_delay(&self, attempt: u32) -> Duration {
+        self.base_backoff.saturating_mul(1u32 << attempt)
+    }
+}
+
+fn parse_retry_after(header: Option<&reqwest::header::HeaderValue>) -> Option<Duration> {
+    let raw = header?.to_str().ok()?.trim();
+    let secs = raw.parse::<u64>().ok()?;
+    Some(Duration::from_secs(secs.min(60)))
+}
+
+fn now_epoch_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    const FIXTURE_CATEGORIES: &str = include_str!("../../tests/fixtures/gb_categories.json");
+    const FIXTURE_INDEX: &str = include_str!("../../tests/fixtures/gb_index.json");
+    const FIXTURE_PROFILE: &str = include_str!("../../tests/fixtures/gb_profile.json");
+    const FIXTURE_FILESERVERS: &str = include_str!("../../tests/fixtures/gb_fileservers.json");
+    const FIXTURE_CORE_ITEM_DATA: &str =
+        include_str!("../../tests/fixtures/gb_core_item_data.json");
+
+    async fn spawn_mock_server<F, Fut>(handler: F) -> (String, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(String, usize) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = (u16, Vec<(&'static str, String)>, String)> + Send,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let counter = Arc::new(AtomicUsize::new(0));
+        let handler = Arc::new(handler);
+
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let idx = counter.fetch_add(1, Ordering::SeqCst);
+                let handler = Arc::clone(&handler);
+                tokio::spawn(async move {
+                    let mut raw = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        let n = socket.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        raw.extend_from_slice(&chunk[..n]);
+                        if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    let req = String::from_utf8_lossy(&raw).to_string();
+                    let (status, headers, body) = handler(req, idx).await;
+                    let reason = match status {
+                        200 => "OK",
+                        429 => "Too Many Requests",
+                        500 => "Internal Server Error",
+                        503 => "Service Unavailable",
+                        _ => "Unknown",
+                    };
+                    let mut resp = format!(
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+                        body.len()
+                    );
+                    for (k, v) in headers {
+                        resp.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    resp.push_str("\r\n");
+                    resp.push_str(&body);
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        (format!("http://{addr}"), handle)
+    }
+
+    #[test]
+    fn parses_all_five_live_fixtures() {
+        let categories = parse_categories(FIXTURE_CATEGORIES).expect("categories");
+        assert_eq!(categories.len(), 64);
+        assert_eq!(categories[0].id, 30335);
+        assert_eq!(categories[0].name, "Alexandrina Sebastiane");
+        assert!(categories[0].icon_url.is_some());
+        assert_eq!(categories[0].item_count, Some(87));
+
+        let index = parse_mod_index(FIXTURE_INDEX, 1).expect("index");
+        assert_eq!(index.page, 1);
+        assert_eq!(index.total_count, 5975);
+        assert!(!index.is_completed);
+        assert_eq!(index.records.len(), 15);
+        let first = &index.records[0];
+        assert_eq!(first.id, 742448);
+        assert_eq!(first.name, "Pretty Kitty - Severian modbash and edits");
+        assert_eq!(first.submitter_name, "CitrusJuju");
+        assert!(first.thumb_url.as_deref().unwrap().starts_with("https://"));
+        assert_eq!(first.category_id, Some(50548));
+        assert_eq!(first.category_name.as_deref(), Some("Severian Lowell"));
+        assert_eq!(
+            first.profile_url,
+            "https://gamebanana.com/mods/742448"
+        );
+
+        let profile = parse_mod_profile(FIXTURE_PROFILE).expect("profile");
+        assert_eq!(profile.id, 742448);
+        assert_eq!(profile.submitter_name, "CitrusJuju");
+        assert_eq!(profile.category_id, Some(50548));
+        assert_eq!(profile.super_category_id, Some(CHARACTER_SKINS_CATEGORY_ID));
+        assert!(!profile.preview_urls.is_empty());
+        assert_eq!(profile.files.len(), 3);
+        assert_eq!(profile.files[0].id, 1894971);
+        assert_eq!(profile.files[0].name, "sevvymashupwhite.zip");
+        assert_eq!(profile.files[0].size, 12025840);
+        assert_eq!(
+            profile.files[0].md5.as_deref(),
+            Some("64661f3ab4b783485020562a7a7175f5")
+        );
+
+        let servers = parse_fileservers(FIXTURE_FILESERVERS).expect("fileservers");
+        assert_eq!(servers.len(), 21);
+        assert_eq!(servers[0].name, "filecache20");
+        assert_eq!(servers[0].domain, "filecache20.gamebanana.com");
+        assert_eq!(servers[0].state, "up");
+        assert_eq!(servers[0].rate_bytes, 2813727);
+
+        let item_dates =
+            parse_core_item_data(&[742448, 742447], FIXTURE_CORE_ITEM_DATA).expect("core");
+        assert_eq!(item_dates.len(), 2);
+        assert_eq!(item_dates[0].mod_id, 742448);
+        assert_eq!(
+            item_dates[0].profile_url.as_deref(),
+            Some("https://gamebanana.com/mods/742448")
+        );
+        assert_eq!(item_dates[0].mdate, 1795029753);
+        assert_eq!(item_dates[0].files.len(), 3);
+        assert_eq!(item_dates[1].mod_id, 742447);
+        assert_eq!(item_dates[1].files.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn sqlite_cache_hit_ttl_expiration_and_stale_fallback() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("cache.db");
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let fail_mode = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let hits_clone = Arc::clone(&hits);
+        let fail_clone = Arc::clone(&fail_mode);
+
+        let (base_url, server_handle) = spawn_mock_server(move |_req, _idx| {
+            let hits = Arc::clone(&hits_clone);
+            let fail = fail_clone.load(Ordering::SeqCst);
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                if fail {
+                    (500, vec![], r#"{"error":"upstream down"}"#.to_string())
+                } else {
+                    (200, vec![], FIXTURE_CATEGORIES.to_string())
+                }
+            }
+        })
+        .await;
+
+        let client = GameBananaClient::with_endpoints(
+            db_path,
+            base_url.clone(),
+            format!("{base_url}/Core/Item/Data"),
+            Duration::from_millis(10),
+        )
+        .expect("client");
+
+        // 1. Cold miss -> fetches from mock server.
+        let cats1 = client.characters().await.expect("first fetch");
+        assert_eq!(cats1.len(), 64);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // 2. Cache hit -> zero additional HTTP requests.
+        let cats2 = client.characters().await.expect("cache hit");
+        assert_eq!(cats2.len(), 64);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // 3. Force TTL expiration in SQLite while upstream fails -> stale fallback!
+        {
+            let conn = client.db.lock().unwrap();
+            conn.execute(
+                "UPDATE gb_cache SET fetched_at = 0 WHERE cache_key = ?1",
+                params![format!("categories:{CHARACTER_SKINS_CATEGORY_ID}")],
+            )
+            .unwrap();
+        }
+        fail_mode.store(true, Ordering::SeqCst);
+
+        let cats_stale = client
+            .characters()
+            .await
+            .expect("stale fallback should succeed when upstream returns 500");
+        assert_eq!(cats_stale.len(), 64);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        // 4. Recover upstream -> expired cache refreshes cleanly.
+        fail_mode.store(false, Ordering::SeqCst);
+        let cats_refreshed = client.characters().await.expect("refresh after recovery");
+        assert_eq!(cats_refreshed.len(), 64);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn bulk_mdate_chunks_caches_per_id_and_invalidates() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("cache.db");
+        let request_batches = Arc::new(Mutex::new(Vec::<Vec<u64>>::new()));
+        let batches_clone = Arc::clone(&request_batches);
+
+        let (base_url, server_handle) = spawn_mock_server(move |req, _idx| {
+            let batches = Arc::clone(&batches_clone);
+            async move {
+                let first_line = req.lines().next().unwrap_or("");
+                let path_query = first_line.split_whitespace().nth(1).unwrap_or("");
+                let parsed = url::Url::parse(&format!("http://localhost{path_query}")).unwrap();
+                let ids: Vec<u64> = parsed
+                    .query_pairs()
+                    .filter(|(k, _)| k == "itemid[]")
+                    .filter_map(|(_, v)| v.parse::<u64>().ok())
+                    .collect();
+                batches.lock().unwrap().push(ids.clone());
+
+                let payload: Vec<serde_json::Value> = ids
+                    .iter()
+                    .map(|id| {
+                        serde_json::json!([
+                            format!("https://gamebanana.com/mods/{id}"),
+                            1795000000i64 + (*id as i64),
+                            {}
+                        ])
+                    })
+                    .collect();
+                (200, vec![], serde_json::to_string(&payload).unwrap())
+            }
+        })
+        .await;
+
+        let client = GameBananaClient::with_endpoints(
+            db_path,
+            base_url.clone(),
+            format!("{base_url}/Core/Item/Data"),
+            Duration::from_millis(10),
+        )
+        .expect("client");
+
+        let ids: Vec<u64> = (1..=55).collect();
+        let res = client.bulk_mdate(&ids).await.expect("bulk_mdate 55 ids");
+        assert_eq!(res.len(), 55);
+        assert_eq!(res[0].mod_id, 1);
+        assert_eq!(res[54].mod_id, 55);
+
+        {
+            let recorded = request_batches.lock().unwrap();
+            assert_eq!(recorded.len(), 2, "55 IDs must split into 50 + 5");
+            assert_eq!(recorded[0].len(), 50);
+            assert_eq!(recorded[1].len(), 5);
+        }
+
+        // Second call hits cache with zero requests.
+        let res2 = client.bulk_mdate(&ids).await.expect("cached bulk_mdate");
+        assert_eq!(res2.len(), 55);
+        assert_eq!(request_batches.lock().unwrap().len(), 2);
+
+        // Invalidate single mod_id -> only that mod_id is re-fetched.
+        client.invalidate_mdate_cache(42).expect("invalidate 42");
+        let res3 = client.bulk_mdate(&ids).await.expect("after invalidate");
+        assert_eq!(res3.len(), 55);
+        {
+            let recorded = request_batches.lock().unwrap();
+            assert_eq!(recorded.len(), 3);
+            assert_eq!(recorded[2], vec![42]);
+        }
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn retries_on_429_and_503_then_succeeds() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("cache.db");
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_clone = Arc::clone(&attempts);
+
+        let (base_url, server_handle) = spawn_mock_server(move |_req, _idx| {
+            let attempts = Arc::clone(&attempts_clone);
+            async move {
+                let n = attempts.fetch_add(1, Ordering::SeqCst);
+                match n {
+                    0 => (429, vec![("Retry-After", "0".to_string())], "rate limited".into()),
+                    1 => (503, vec![], "temporarily unavailable".into()),
+                    _ => (200, vec![], FIXTURE_FILESERVERS.to_string()),
+                }
+            }
+        })
+        .await;
+
+        let client = GameBananaClient::with_endpoints(
+            db_path,
+            base_url.clone(),
+            format!("{base_url}/Core/Item/Data"),
+            Duration::from_millis(15),
+        )
+        .expect("client");
+
+        let servers = client.fileservers().await.expect("should succeed after retries");
+        assert_eq!(servers.len(), 21);
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_caps_10_requests_per_second() {
+        let limiter = RateLimiter::new(10, Duration::from_secs(1));
+        let start = tokio::time::Instant::now();
+        for _ in 0..11 {
+            limiter.acquire().await;
+        }
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(900),
+            "11 acquisitions should take >= 900ms, took {:?}",
+            elapsed
+        );
+    }
+}

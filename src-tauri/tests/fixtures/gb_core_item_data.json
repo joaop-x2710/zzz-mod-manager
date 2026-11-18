@@ -1,0 +1,82 @@
+[
+    [
+        "https:\/\/gamebanana.com\/mods\/742448",
+        1795029753,
+        {
+            "1894971": {
+                "_idRow": 1894971,
+                "_sFile": "sevvymashupwhite.zip",
+                "_nFilesize": 12025840,
+                "_tsDateAdded": 1795028804,
+                "_nDownloadCount": 7,
+                "_sDownloadUrl": "https:\/\/gamebanana.com\/dl\/1894971",
+                "_sMd5Checksum": "64661f3ab4b783485020562a7a7175f5",
+                "_sAnalysisState": "done",
+                "_sAnalysisResult": "ok",
+                "_sAnalysisResultVerbose": "File passed preliminary analysis",
+                "_sAvState": "done",
+                "_sAvResult": "clean",
+                "_bIsArchived": false,
+                "_bHasContents": true,
+                "_sDescription": "White lashes with changed outfit colours."
+            },
+            "1894972": {
+                "_idRow": 1894972,
+                "_sFile": "sevvymashupdefault.zip",
+                "_nFilesize": 14554296,
+                "_tsDateAdded": 1795028807,
+                "_nDownloadCount": 0,
+                "_sDownloadUrl": "https:\/\/gamebanana.com\/dl\/1894972",
+                "_sMd5Checksum": "6f81167ef01111aca98c7fe643bbf80e",
+                "_sAnalysisState": "done",
+                "_sAnalysisResult": "ok",
+                "_sAnalysisResultVerbose": "File passed preliminary analysis",
+                "_sAvState": "done",
+                "_sAvResult": "clean",
+                "_bIsArchived": false,
+                "_bHasContents": true,
+                "_sDescription": "Default eyelashes with changed outfit colours."
+            },
+            "1894891": {
+                "_idRow": 1894891,
+                "_sFile": "sevvymashup.zip",
+                "_nFilesize": 12083619,
+                "_tsDateAdded": 1795024327,
+                "_nDownloadCount": 15,
+                "_sDownloadUrl": "https:\/\/gamebanana.com\/dl\/1894891",
+                "_sMd5Checksum": "7e7c79e67a7bd999673574679cbe47e0",
+                "_sAnalysisState": "done",
+                "_sAnalysisResult": "ok",
+                "_sAnalysisResultVerbose": "File passed preliminary analysis",
+                "_sAvState": "done",
+                "_sAvResult": "clean",
+                "_bIsArchived": false,
+                "_bHasContents": true,
+                "_sDescription": "White lashes with default outfit colours."
+            }
+        }
+    ],
+    [
+        "https:\/\/gamebanana.com\/mods\/742447",
+        1795024685,
+        {
+            "1894893": {
+                "_idRow": 1894893,
+                "_sFile": "trenchshotty.zip",
+                "_nFilesize": 1159962,
+                "_tsDateAdded": 1795024644,
+                "_nDownloadCount": 1,
+                "_sDownloadUrl": "https:\/\/gamebanana.com\/dl\/1894893",
+                "_sMd5Checksum": "d088a707b4dc8232049a0193d2382442",
+                "_sAnalysisState": "done",
+                "_sAnalysisResult": "ok",
+                "_sAnalysisResultVerbose": "File passed preliminary analysis",
+                "_sAvState": "done",
+                "_sAvResult": "clean",
+                "_bIsArchived": false,
+                "_bHasContents": true,
+                "_sDescription": "readme included"
+            }
+        }
+    ]
+]

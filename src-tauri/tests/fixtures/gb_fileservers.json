@@ -1,0 +1,743 @@
+{
+    "_aMetadata": {
+        "_nRecordCount": 21,
+        "_bIsComplete": true
+    },
+    "_aRecords": [
+        {
+            "_idRow": 1,
+            "_sDomain": "filecache20",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871465,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 2813727,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 1379
+                },
+                "_a1hr": {
+                    "_fRate": 3139673,
+                    "_nBytesSent": 231946021505,
+                    "_nRequests": 6712
+                },
+                "_a1day": {
+                    "_fRate": 2651654,
+                    "_nBytesSent": 3396857079617,
+                    "_nRequests": 127277
+                },
+                "_a1week": {
+                    "_fRate": 2302024,
+                    "_nBytesSent": 25097141398061,
+                    "_nRequests": 885721
+                },
+                "_a1month": {
+                    "_fRate": 2584557,
+                    "_nBytesSent": 99973295838106,
+                    "_nRequests": 3971893
+                }
+            }
+        },
+        {
+            "_idRow": 6,
+            "_sDomain": "filecache31",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 2234729,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 713
+                },
+                "_a1hr": {
+                    "_fRate": 2959301,
+                    "_nBytesSent": 149698499283,
+                    "_nRequests": 4885
+                },
+                "_a1day": {
+                    "_fRate": 2463027,
+                    "_nBytesSent": 3071432013317,
+                    "_nRequests": 108589
+                },
+                "_a1week": {
+                    "_fRate": 2535599,
+                    "_nBytesSent": 19844892081610,
+                    "_nRequests": 838003
+                },
+                "_a1month": {
+                    "_fRate": 2735856,
+                    "_nBytesSent": 87359658896754,
+                    "_nRequests": 3718139
+                }
+            }
+        },
+        {
+            "_idRow": 9,
+            "_sDomain": "filecache35",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 1925771,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 908
+                },
+                "_a1hr": {
+                    "_fRate": 1815458,
+                    "_nBytesSent": 86333671889,
+                    "_nRequests": 4804
+                },
+                "_a1day": {
+                    "_fRate": 1323058,
+                    "_nBytesSent": 2538324940447,
+                    "_nRequests": 144613
+                },
+                "_a1week": {
+                    "_fRate": 1265406,
+                    "_nBytesSent": 17057652042005,
+                    "_nRequests": 1012857
+                },
+                "_a1month": {
+                    "_fRate": 1607786,
+                    "_nBytesSent": 78264149615143,
+                    "_nRequests": 4520947
+                }
+            }
+        },
+        {
+            "_idRow": 10,
+            "_sDomain": "filecache36",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 3280490,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 1185
+                },
+                "_a1hr": {
+                    "_fRate": 3328221,
+                    "_nBytesSent": 214902570641,
+                    "_nRequests": 6586
+                },
+                "_a1day": {
+                    "_fRate": 2409742,
+                    "_nBytesSent": 3504390823941,
+                    "_nRequests": 105382
+                },
+                "_a1week": {
+                    "_fRate": 2126998,
+                    "_nBytesSent": 23005451921577,
+                    "_nRequests": 732438
+                },
+                "_a1month": {
+                    "_fRate": 2310863,
+                    "_nBytesSent": 101614751433725,
+                    "_nRequests": 3288235
+                }
+            }
+        },
+        {
+            "_idRow": 11,
+            "_sDomain": "filecache37",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 2568360,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 787
+                },
+                "_a1hr": {
+                    "_fRate": 3307042,
+                    "_nBytesSent": 122453704136,
+                    "_nRequests": 4433
+                },
+                "_a1day": {
+                    "_fRate": 2463042,
+                    "_nBytesSent": 2771859592672,
+                    "_nRequests": 99937
+                },
+                "_a1week": {
+                    "_fRate": 2348617,
+                    "_nBytesSent": 19708577275238,
+                    "_nRequests": 699939
+                },
+                "_a1month": {
+                    "_fRate": 2594816,
+                    "_nBytesSent": 85997946310683,
+                    "_nRequests": 3220952
+                }
+            }
+        },
+        {
+            "_idRow": 12,
+            "_sDomain": "filecache38",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 2851025,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 721
+                },
+                "_a1hr": {
+                    "_fRate": 3241258,
+                    "_nBytesSent": 91509911431,
+                    "_nRequests": 4585
+                },
+                "_a1day": {
+                    "_fRate": 2515094,
+                    "_nBytesSent": 2646316510361,
+                    "_nRequests": 106830
+                },
+                "_a1week": {
+                    "_fRate": 2475817,
+                    "_nBytesSent": 19315515802644,
+                    "_nRequests": 720778
+                },
+                "_a1month": {
+                    "_fRate": 2652815,
+                    "_nBytesSent": 83155503073314,
+                    "_nRequests": 3306053
+                }
+            }
+        },
+        {
+            "_idRow": 13,
+            "_sDomain": "filecache39",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 3792498,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 849
+                },
+                "_a1hr": {
+                    "_fRate": 3363947,
+                    "_nBytesSent": 88813129395,
+                    "_nRequests": 4858
+                },
+                "_a1day": {
+                    "_fRate": 2492137,
+                    "_nBytesSent": 2083262903979,
+                    "_nRequests": 107317
+                },
+                "_a1week": {
+                    "_fRate": 2346231,
+                    "_nBytesSent": 14294721715323,
+                    "_nRequests": 758075
+                },
+                "_a1month": {
+                    "_fRate": 2569464,
+                    "_nBytesSent": 66333248484211,
+                    "_nRequests": 3430180
+                }
+            }
+        },
+        {
+            "_idRow": 14,
+            "_sDomain": "filecache40",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 3000236,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 760
+                },
+                "_a1hr": {
+                    "_fRate": 2971183,
+                    "_nBytesSent": 148820805290,
+                    "_nRequests": 4265
+                },
+                "_a1day": {
+                    "_fRate": 2385819,
+                    "_nBytesSent": 2550327322037,
+                    "_nRequests": 90926
+                },
+                "_a1week": {
+                    "_fRate": 2279461,
+                    "_nBytesSent": 17921804213516,
+                    "_nRequests": 664720
+                },
+                "_a1month": {
+                    "_fRate": 2478318,
+                    "_nBytesSent": 76206521830616,
+                    "_nRequests": 2982828
+                }
+            }
+        },
+        {
+            "_idRow": 15,
+            "_sDomain": "filecache41",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 1600555,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 723
+                },
+                "_a1hr": {
+                    "_fRate": 1722197,
+                    "_nBytesSent": 142888172988,
+                    "_nRequests": 4270
+                },
+                "_a1day": {
+                    "_fRate": 2005956,
+                    "_nBytesSent": 2872314125079,
+                    "_nRequests": 96023
+                },
+                "_a1week": {
+                    "_fRate": 1532856,
+                    "_nBytesSent": 19271347933621,
+                    "_nRequests": 656868
+                },
+                "_a1month": {
+                    "_fRate": 1962381,
+                    "_nBytesSent": 87537279106574,
+                    "_nRequests": 2975472
+                }
+            }
+        },
+        {
+            "_idRow": 16,
+            "_sDomain": "filecache42",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 1678525,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 827
+                },
+                "_a1hr": {
+                    "_fRate": 2379764,
+                    "_nBytesSent": 99941384985,
+                    "_nRequests": 4798
+                },
+                "_a1day": {
+                    "_fRate": 2308739,
+                    "_nBytesSent": 2163904573109,
+                    "_nRequests": 106233
+                },
+                "_a1week": {
+                    "_fRate": 2064566,
+                    "_nBytesSent": 14939434532981,
+                    "_nRequests": 746656
+                },
+                "_a1month": {
+                    "_fRate": 2315689,
+                    "_nBytesSent": 66501595491063,
+                    "_nRequests": 3289590
+                }
+            }
+        },
+        {
+            "_idRow": 17,
+            "_sDomain": "filecache43",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 2375838,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 776
+                },
+                "_a1hr": {
+                    "_fRate": 1368085,
+                    "_nBytesSent": 143561635313,
+                    "_nRequests": 4186
+                },
+                "_a1day": {
+                    "_fRate": 2466514,
+                    "_nBytesSent": 2747402290502,
+                    "_nRequests": 97022
+                },
+                "_a1week": {
+                    "_fRate": 2402248,
+                    "_nBytesSent": 19389591601602,
+                    "_nRequests": 677785
+                },
+                "_a1month": {
+                    "_fRate": 2615229,
+                    "_nBytesSent": 86169254820550,
+                    "_nRequests": 3036700
+                }
+            }
+        },
+        {
+            "_idRow": 18,
+            "_sDomain": "filecache44",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 3403067,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 766
+                },
+                "_a1hr": {
+                    "_fRate": 2812504,
+                    "_nBytesSent": 130602070787,
+                    "_nRequests": 4397
+                },
+                "_a1day": {
+                    "_fRate": 2559514,
+                    "_nBytesSent": 2399574677196,
+                    "_nRequests": 98653
+                },
+                "_a1week": {
+                    "_fRate": 2502788,
+                    "_nBytesSent": 16154543535572,
+                    "_nRequests": 686600
+                },
+                "_a1month": {
+                    "_fRate": 2613201,
+                    "_nBytesSent": 68223716787853,
+                    "_nRequests": 3060977
+                }
+            }
+        },
+        {
+            "_idRow": 19,
+            "_sDomain": "filecache45",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 3517250,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 774
+                },
+                "_a1hr": {
+                    "_fRate": 3890914,
+                    "_nBytesSent": 119413503002,
+                    "_nRequests": 4563
+                },
+                "_a1day": {
+                    "_fRate": 2931815,
+                    "_nBytesSent": 2104412198264,
+                    "_nRequests": 103943
+                },
+                "_a1week": {
+                    "_fRate": 2677116,
+                    "_nBytesSent": 15844079570671,
+                    "_nRequests": 700177
+                },
+                "_a1month": {
+                    "_fRate": 2799197,
+                    "_nBytesSent": 71444105872357,
+                    "_nRequests": 3129656
+                }
+            }
+        },
+        {
+            "_idRow": 20,
+            "_sDomain": "filecache46",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 1706045,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 801
+                },
+                "_a1hr": {
+                    "_fRate": 1374037,
+                    "_nBytesSent": 127529399097,
+                    "_nRequests": 3894
+                },
+                "_a1day": {
+                    "_fRate": 1971741,
+                    "_nBytesSent": 2746480943279,
+                    "_nRequests": 95732
+                },
+                "_a1week": {
+                    "_fRate": 1840606,
+                    "_nBytesSent": 18325718851893,
+                    "_nRequests": 673009
+                },
+                "_a1month": {
+                    "_fRate": 2123233,
+                    "_nBytesSent": 84274465017260,
+                    "_nRequests": 3004401
+                }
+            }
+        },
+        {
+            "_idRow": 21,
+            "_sDomain": "filecache47",
+            "_sState": "up",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 3856606,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 713
+                },
+                "_a1hr": {
+                    "_fRate": 3294071,
+                    "_nBytesSent": 135382030355,
+                    "_nRequests": 4305
+                },
+                "_a1day": {
+                    "_fRate": 2842455,
+                    "_nBytesSent": 2786589840189,
+                    "_nRequests": 99023
+                },
+                "_a1week": {
+                    "_fRate": 2614902,
+                    "_nBytesSent": 20339484187725,
+                    "_nRequests": 691622
+                },
+                "_a1month": {
+                    "_fRate": 2741069,
+                    "_nBytesSent": 93456423176624,
+                    "_nRequests": 3053593
+                }
+            }
+        },
+        {
+            "_idRow": 24,
+            "_sDomain": "filecache52",
+            "_sState": "up",
+            "_tsDiscoverDate": 1788182101,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 914994,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 782
+                },
+                "_a1hr": {
+                    "_fRate": 1261803,
+                    "_nBytesSent": 178655205600,
+                    "_nRequests": 4317
+                },
+                "_a1day": {
+                    "_fRate": 2125016,
+                    "_nBytesSent": 3579166636615,
+                    "_nRequests": 95396
+                },
+                "_a1week": {
+                    "_fRate": 1886349,
+                    "_nBytesSent": 23211275988824,
+                    "_nRequests": 649307
+                },
+                "_a1month": {
+                    "_fRate": 2072680,
+                    "_nBytesSent": 101169816806116,
+                    "_nRequests": 2904545
+                }
+            }
+        },
+        {
+            "_idRow": 25,
+            "_sDomain": "filecache53",
+            "_sState": "up",
+            "_tsDiscoverDate": 1788182101,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 3283130,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 791
+                },
+                "_a1hr": {
+                    "_fRate": 3403884,
+                    "_nBytesSent": 110471859507,
+                    "_nRequests": 4154
+                },
+                "_a1day": {
+                    "_fRate": 2734553,
+                    "_nBytesSent": 2531297062340,
+                    "_nRequests": 95862
+                },
+                "_a1week": {
+                    "_fRate": 2735286,
+                    "_nBytesSent": 17310792829704,
+                    "_nRequests": 677605
+                },
+                "_a1month": {
+                    "_fRate": 2774610,
+                    "_nBytesSent": 76742844971469,
+                    "_nRequests": 3012667
+                }
+            }
+        },
+        {
+            "_idRow": 26,
+            "_sDomain": "filecache54",
+            "_sState": "up",
+            "_tsDiscoverDate": 1788182101,
+            "_tsLastCheck": 1795033201,
+            "_tsLastSuccess": 1795033201,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 3855102,
+                    "_nBytesSent": 4294967295,
+                    "_nRequests": 818
+                },
+                "_a1hr": {
+                    "_fRate": 3381702,
+                    "_nBytesSent": 102923125332,
+                    "_nRequests": 4835
+                },
+                "_a1day": {
+                    "_fRate": 2648304,
+                    "_nBytesSent": 2553583302009,
+                    "_nRequests": 97645
+                },
+                "_a1week": {
+                    "_fRate": 2575823,
+                    "_nBytesSent": 17619274656265,
+                    "_nRequests": 688523
+                },
+                "_a1month": {
+                    "_fRate": 2726484,
+                    "_nBytesSent": 77071787084107,
+                    "_nRequests": 3065162
+                }
+            }
+        },
+        {
+            "_idRow": 2,
+            "_sDomain": "filecache25",
+            "_sState": "terminated",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1769219204,
+            "_tsLastSuccess": 1769218508,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1hr": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1day": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1week": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1month": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                }
+            }
+        },
+        {
+            "_idRow": 7,
+            "_sDomain": "filecache32",
+            "_sState": "terminated",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1769219204,
+            "_tsLastSuccess": 1769218508,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1hr": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1day": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1week": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1month": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                }
+            }
+        },
+        {
+            "_idRow": 8,
+            "_sDomain": "filecache33",
+            "_sState": "terminated",
+            "_tsDiscoverDate": 1766871503,
+            "_tsLastCheck": 1769219204,
+            "_tsLastSuccess": 1769218508,
+            "_aStats": {
+                "_a10min": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1hr": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1day": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1week": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                },
+                "_a1month": {
+                    "_fRate": 0,
+                    "_nBytesSent": 0,
+                    "_nRequests": 0
+                }
+            }
+        }
+    ]
+}
