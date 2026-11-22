@@ -146,6 +146,8 @@ pub struct ModSummary {
     pub category_id: Option<u32>,
     pub category_name: Option<String>,
     #[serde(default)]
+    pub root_category_id: Option<u32>,
+    #[serde(default)]
     pub visibility: String,
     #[serde(default)]
     pub has_content_ratings: bool,
@@ -644,6 +646,7 @@ pub(crate) fn parse_mod_index(json: &str, page: u32) -> Result<Page<ModSummary>,
                 profile_url: r.profile_url,
                 category_id,
                 category_name,
+                root_category_id: r.root_category.as_ref().and_then(category_id_from_ref),
                 visibility: r.visibility.unwrap_or_default(),
                 has_content_ratings: r.has_content_ratings,
                 was_featured: r.was_featured,

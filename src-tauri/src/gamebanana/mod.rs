@@ -223,7 +223,7 @@ impl GameBananaClient {
                 let body = self.get_with_retry(&url, &query).await?;
                 let mut parsed = parse_mod_index(&body, page)?;
                 if let Some(cat_id) = cat {
-                    parsed.records.retain(|m| m.category_id == Some(cat_id));
+                    parsed.records.retain(|m| m.category_id == Some(cat_id) || m.root_category_id == Some(cat_id));
                 }
                 Ok(parsed)
             } else {
