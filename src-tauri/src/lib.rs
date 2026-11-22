@@ -16,8 +16,7 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data_dir)?;
 
-            let state = commands::AppState::new(app_data_dir)
-                .map_err(std::io::Error::other)?;
+            let state = commands::AppState::new(app_data_dir).map_err(std::io::Error::other)?;
             let mut progress_rx = state.downloader.subscribe();
             app.manage(state);
 
@@ -47,6 +46,9 @@ pub fn run() {
             commands::assign_character,
             commands::import_paths,
             commands::gb_characters,
+            commands::gb_root_categories,
+            commands::gb_trending,
+            commands::gb_list_featured,
             commands::gb_list,
             commands::gb_profile,
             commands::download,

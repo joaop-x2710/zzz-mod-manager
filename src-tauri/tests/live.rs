@@ -32,7 +32,7 @@ async fn live_gb_ellen_and_download() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let gb = GameBananaClient::new(tmp.path().join("gb_cache.db")).expect("gb client");
 
-    let categories = gb.characters().await.expect("characters");
+    let categories = gb.characters(30305).await.expect("characters");
     let ellen = categories
         .iter()
         .find(|c| c.name.to_ascii_lowercase().contains("ellen"))
@@ -42,7 +42,10 @@ async fn live_gb_ellen_and_download() {
         .list_mods(Some(ellen.id), 1, Sort::Popular, None)
         .await
         .expect("list ellen mods");
-    assert!(!page.records.is_empty(), "Ellen mod list should not be empty");
+    assert!(
+        !page.records.is_empty(),
+        "Ellen mod list should not be empty"
+    );
 
     let mut chosen: Option<(u64, GbRemoteFile)> = None;
     for summary in page.records.iter().take(10) {
@@ -61,7 +64,10 @@ async fn live_gb_ellen_and_download() {
             if replace {
                 chosen = Some((summary.id, smallest));
             }
-            if chosen.as_ref().is_some_and(|(_, f)| f.size <= 5 * 1024 * 1024) {
+            if chosen
+                .as_ref()
+                .is_some_and(|(_, f)| f.size <= 5 * 1024 * 1024)
+            {
                 break;
             }
         }

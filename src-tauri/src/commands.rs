@@ -14,7 +14,8 @@ use url::Url;
 
 use crate::download::{self, DownloadManager, GbFile, Job};
 use crate::gamebanana::{
-    Category, GameBananaClient, GbRemoteFile, ItemDate, ModProfile, ModSummary, Page, Sort,
+    CHARACTER_SKINS_CATEGORY_ID, Category, GameBananaClient, GbImage, GbRemoteFile, ItemDate,
+    ModProfile, ModSummary, Page, RootCategory, Sort, TopSub,
 };
 use crate::ini::conflicts::{ConflictIndex, ConflictReport};
 use crate::library::{self, ModEntry, ZmmMeta};
@@ -105,10 +106,9 @@ impl SettingsStore {
         {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let tmp_path = self.path.with_file_name(format!(
-            ".settings.json.tmp.{:016x}",
-            fastrand::u64(..)
-        ));
+        let tmp_path = self
+            .path
+            .with_file_name(format!(".settings.json.tmp.{:016x}", fastrand::u64(..)));
         let json = serde_json::to_string_pretty(&self.settings).map_err(|e| e.to_string())?;
         if let Err(err) = fs::write(&tmp_path, json) {
             let _ = fs::remove_file(&tmp_path);
@@ -128,11 +128,7 @@ impl SettingsStore {
                 .mods_dir
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
-            mods_dir_exists: self
-                .settings
-                .mods_dir
-                .as_ref()
-                .is_some_and(|p| p.is_dir()),
+            mods_dir_exists: self.settings.mods_dir.as_ref().is_some_and(|p| p.is_dir()),
             download_mode: self.settings.download_mode,
             conflict_policy_remembered: self.settings.conflict_policy_remembered,
             settings_corrupt: self.corrupt,
@@ -160,6 +156,8 @@ pub struct LibraryModDto {
     pub character: String,
     pub character_id: Option<u32>,
     pub preview_path: Option<String>,
+    #[serde(default)]
+    pub preview_paths: Vec<String>,
     pub meta: Option<ZmmMeta>,
     pub meta_corrupt: bool,
     pub has_update: bool,
@@ -199,8 +197,8 @@ pub struct AppState {
 impl AppState {
     pub fn new(app_data_dir: PathBuf) -> Result<Self, String> {
         let settings = SettingsStore::load(&app_data_dir);
-        let gb = GameBananaClient::new(app_data_dir.join("gb_cache.db"))
-            .map_err(|e| e.to_string())?;
+        let gb =
+            GameBananaClient::new(app_data_dir.join("gb_cache.db")).map_err(|e| e.to_string())?;
         Ok(Self {
             settings: Arc::new(Mutex::new(settings)),
             gb: Arc::new(gb),
@@ -224,14 +222,11 @@ fn to_library_mod_dto(
     conflicts: Vec<ConflictReport>,
     remote_dates: &HashMap<u64, ItemDate>,
 ) -> LibraryModDto {
-    let update_file = entry
-        .meta
-        .as_ref()
-        .and_then(|meta| {
-            let gb_id = meta.gb_id?;
-            let item = remote_dates.get(&gb_id)?;
-            updates::check_mod_update(meta, item)
-        });
+    let update_file = entry.meta.as_ref().and_then(|meta| {
+        let gb_id = meta.gb_id?;
+        let item = remote_dates.get(&gb_id)?;
+        updates::check_mod_update(meta, item)
+    });
 
     LibraryModDto {
         id: entry.id,
@@ -242,9 +237,12 @@ fn to_library_mod_dto(
         enabled: entry.enabled,
         character: entry.character,
         character_id: entry.character_id,
-        preview_path: entry
-            .preview_path
-            .map(|p| p.to_string_lossy().into_owned()),
+        preview_path: entry.preview_path.map(|p| p.to_string_lossy().into_owned()),
+        preview_paths: entry
+            .preview_paths
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
         meta: entry.meta,
         meta_corrupt: entry.meta_corrupt,
         has_update: update_file.is_some(),
@@ -479,6 +477,42 @@ const MAX_PREVIEW_BYTES: usize = 15 * 1024 * 1024;
 const MAX_PREVIEW_REDIRECTS: usize = 5;
 
 async fn download_preview_best_effort(mod_dir: &Path, preview_url: &str) {
+    download_image_best_effort(&mod_dir.join("preview.jpg"), preview_url).await;
+}
+
+const MAX_EXTRA_PREVIEWS: usize = 7;
+
+/// Saves gallery images 2..=8 under `.zmm-previews/`, one at a time through the client's
+/// rate limiter. Skipped when the folder already exists, so updates do not re-download.
+/// Returns whether anything was written.
+async fn download_extra_previews(
+    gb: &GameBananaClient,
+    mod_dir: &Path,
+    images: &[GbImage],
+) -> bool {
+    let dir = mod_dir.join(library::EXTRA_PREVIEWS_DIR);
+    if dir.exists() || tokio::fs::create_dir_all(&dir).await.is_err() {
+        return false;
+    }
+    let mut saved = 0;
+    for img in images.iter().skip(1).take(MAX_EXTRA_PREVIEWS) {
+        let Some(url) = img.best_url() else {
+            continue;
+        };
+        gb.throttle().await;
+        let dest = dir.join(format!("{:02}.jpg", saved + 2));
+        download_image_best_effort(&dest, url).await;
+        if dest.is_file() {
+            saved += 1;
+        }
+    }
+    if saved == 0 {
+        let _ = tokio::fs::remove_dir(&dir).await;
+    }
+    saved > 0
+}
+
+async fn download_image_best_effort(dest: &Path, preview_url: &str) {
     let Ok(url) = Url::parse(preview_url) else {
         return;
     };
@@ -531,7 +565,7 @@ async fn download_preview_best_effort(mod_dir: &Path, preview_url: &str) {
     }
 
     if !bytes.is_empty() {
-        let _ = tokio::fs::write(mod_dir.join("preview.jpg"), &bytes).await;
+        let _ = tokio::fs::write(dest, &bytes).await;
     }
 }
 
@@ -756,8 +790,38 @@ pub async fn import_paths(
 }
 
 #[tauri::command]
-pub async fn gb_characters(state: State<'_, AppState>) -> Result<Vec<Category>, String> {
-    state.gb.characters().await.map_err(|e| e.to_string())
+pub async fn gb_characters(
+    state: State<'_, AppState>,
+    root_id: Option<u32>,
+) -> Result<Vec<Category>, String> {
+    state
+        .gb
+        .characters(root_id.unwrap_or(CHARACTER_SKINS_CATEGORY_ID))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gb_root_categories(state: State<'_, AppState>) -> Result<Vec<RootCategory>, String> {
+    state.gb.root_categories().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gb_trending(state: State<'_, AppState>) -> Result<Vec<TopSub>, String> {
+    state.gb.trending().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gb_list_featured(
+    state: State<'_, AppState>,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<ModSummary>, String> {
+    state
+        .gb
+        .list_mods_ext(None, page, Sort::Recent, None, per_page, true)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -767,10 +831,18 @@ pub async fn gb_list(
     page: u32,
     sort: Sort,
     search: Option<String>,
+    per_page: Option<u32>,
 ) -> Result<Page<ModSummary>, String> {
     state
         .gb
-        .list_mods(category_id, page, sort, search.as_deref())
+        .list_mods_ext(
+            category_id,
+            page,
+            sort,
+            search.as_deref(),
+            per_page.unwrap_or(15),
+            false,
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -855,6 +927,9 @@ pub async fn download(
                     }
                     let _ = gb.invalidate_mdate_cache(mod_id);
                     let _ = app.emit("library://changed", ());
+                    if download_extra_previews(&gb, &entry.path, &profile.image_urls).await {
+                        let _ = app.emit("library://changed", ());
+                    }
                 }
                 Ok(Err(err)) => {
                     let _ = app.emit(
@@ -998,6 +1073,7 @@ pub async fn update_mod(
             updated_entry.preview_path = Some(preview_path);
         }
     }
+    download_extra_previews(&state.gb, &updated_entry.path, &profile.image_urls).await;
 
     let _ = state.gb.invalidate_mdate_cache(gb_id);
     {
@@ -1099,7 +1175,11 @@ mod tests {
         fs::create_dir_all(&mods_dir).expect("create mods_dir");
         fs::create_dir_all(&app_data).expect("create app_data");
 
-        write_mod(&mods_dir, "Ellen_Active", "[TextureOverrideBody]\nhash = deadbeef\n");
+        write_mod(
+            &mods_dir,
+            "Ellen_Active",
+            "[TextureOverrideBody]\nhash = deadbeef\n",
+        );
         write_mod(
             &mods_dir,
             "DISABLED_Ellen_New",
@@ -1123,7 +1203,9 @@ mod tests {
         )
         .expect("conflict outcome");
 
-        assert!(matches!(outcome, ToggleOutcome::Conflict { ref conflicts } if conflicts.len() == 1));
+        assert!(
+            matches!(outcome, ToggleOutcome::Conflict { ref conflicts } if conflicts.len() == 1)
+        );
         assert!(mods_dir.join("Ellen_Active").is_dir());
         assert!(mods_dir.join("DISABLED_Ellen_New").is_dir());
 
@@ -1166,7 +1248,9 @@ mod tests {
         assert!(store.corrupt);
         store.settings.download_mode = download::Mode::Default;
 
-        let err = store.save().expect_err("write gate must refuse corrupt overwrite");
+        let err = store
+            .save()
+            .expect_err("write gate must refuse corrupt overwrite");
         assert!(err.contains("corrupt"));
         assert_eq!(
             fs::read_to_string(&settings_path).expect("read settings"),

@@ -91,6 +91,9 @@ pub struct ModEntry {
     pub character: String,
     pub character_id: Option<u32>,
     pub preview_path: Option<PathBuf>,
+    /// `preview_path` first, then saved gallery images from `EXTRA_PREVIEWS_DIR`.
+    #[serde(default)]
+    pub preview_paths: Vec<PathBuf>,
     pub meta: Option<ZmmMeta>,
     pub meta_corrupt: bool,
 }
@@ -102,11 +105,7 @@ pub fn default_mods_dir() -> Option<PathBuf> {
         .join("XXMI Launcher")
         .join("ZZMI")
         .join("Mods");
-    if path.is_dir() {
-        Some(path)
-    } else {
-        None
-    }
+    if path.is_dir() { Some(path) } else { None }
 }
 
 pub(crate) fn is_ignored_dir_name(name: &str) -> bool {
@@ -249,6 +248,27 @@ fn discover_preview(mod_dir: &Path, meta: Option<&ZmmMeta>) -> Option<PathBuf> {
     images.into_iter().next()
 }
 
+/// Hidden folder (ignored by the scanner) holding extra gallery images saved at download time.
+pub const EXTRA_PREVIEWS_DIR: &str = ".zmm-previews";
+
+fn discover_preview_paths(mod_dir: &Path, preview_path: Option<&PathBuf>) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = preview_path.cloned().into_iter().collect();
+    let Ok(entries) = fs::read_dir(mod_dir.join(EXTRA_PREVIEWS_DIR)) else {
+        return paths;
+    };
+    let mut extras: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let is_plain_file = e.file_type().is_ok_and(|t| t.is_file());
+            let path = e.path();
+            (is_plain_file && has_image_extension(&path)).then_some(path)
+        })
+        .collect();
+    extras.sort();
+    paths.extend(extras);
+    paths
+}
+
 fn is_ini_file(path: &Path) -> bool {
     path.is_file()
         && path
@@ -280,10 +300,7 @@ fn dir_contains_ini_or_meta_recursive(dir: &Path) -> bool {
         let path = entry.path();
         if path.is_dir() {
             let name = entry.file_name();
-            if name
-                .to_str()
-                .is_some_and(is_ignored_dir_name)
-            {
+            if name.to_str().is_some_and(is_ignored_dir_name) {
                 continue;
             }
             if dir_contains_ini_or_meta_recursive(&path) {
@@ -319,11 +336,7 @@ fn is_group_folder(dir: &Path) -> bool {
     false
 }
 
-pub(crate) fn build_mod_entry(
-    mod_dir: &Path,
-    id: String,
-    group: Option<String>,
-) -> ModEntry {
+pub(crate) fn build_mod_entry(mod_dir: &Path, id: String, group: Option<String>) -> ModEntry {
     let folder_name = mod_dir
         .file_name()
         .and_then(|n| n.to_str())
@@ -333,6 +346,7 @@ pub(crate) fn build_mod_entry(
     let display_name = strip_disabled_prefix(&folder_name).to_string();
     let (meta, meta_corrupt) = read_meta(mod_dir);
     let preview_path = discover_preview(mod_dir, meta.as_ref());
+    let preview_paths = discover_preview_paths(mod_dir, preview_path.as_ref());
 
     let character = meta
         .as_ref()
@@ -353,6 +367,7 @@ pub(crate) fn build_mod_entry(
         character,
         character_id,
         preview_path,
+        preview_paths,
         meta,
         meta_corrupt,
     }
@@ -595,5 +610,24 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(discover_preview(mod_dir, Some(&meta)), None);
+    }
+
+    #[test]
+    fn preview_paths_lists_main_preview_then_sorted_extras() {
+        let tmp = TempDir::new().expect("temp dir");
+        let mod_dir = tmp.path();
+        let extras = mod_dir.join(EXTRA_PREVIEWS_DIR);
+        fs::create_dir(&extras).expect("mkdir");
+        for name in ["03.jpg", "02.jpg"] {
+            fs::write(extras.join(name), "x").expect("write");
+        }
+        fs::write(extras.join("note.txt"), "x").expect("write");
+        let main = mod_dir.join("preview.jpg");
+        let paths = discover_preview_paths(mod_dir, Some(&main));
+        assert_eq!(
+            paths,
+            vec![main, extras.join("02.jpg"), extras.join("03.jpg")]
+        );
+        assert!(discover_preview_paths(mod_dir.join("none").as_path(), None).is_empty());
     }
 }
