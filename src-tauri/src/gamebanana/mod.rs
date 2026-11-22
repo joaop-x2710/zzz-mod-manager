@@ -6,15 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::RETRY_AFTER;
-use rusqlite::{params, Connection, OptionalExtension};
-use serde::de::DeserializeOwned;
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 pub use types::*;
 
-const USER_AGENT: &str =
-    "zzz-mod-manager/0.1.0 (+https://github.com/joaop-x2710/zzz-mod-manager)";
+const USER_AGENT: &str = "zzz-mod-manager/0.1.0 (+https://github.com/joaop-x2710/zzz-mod-manager)";
 const API_V11_BASE: &str = "https://gamebanana.com/apiv11";
 const CORE_ITEM_DATA_URL: &str = "https://api.gamebanana.com/Core/Item/Data";
 
@@ -25,6 +24,8 @@ const MAX_RETRIES: u32 = 3;
 const DEFAULT_TTL_SECS: i64 = 10 * 60;
 const LONG_TTL_SECS: i64 = 6 * 60 * 60;
 const BULK_MDATE_CHUNK_SIZE: usize = 50;
+const DEFAULT_PER_PAGE: u32 = 15;
+const MAX_PER_PAGE: u32 = 50;
 
 pub(crate) struct RateLimiter {
     max_requests: usize,
@@ -127,24 +128,19 @@ impl GameBananaClient {
             http,
             db: Mutex::new(conn),
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
-            rate_limiter: Arc::new(RateLimiter::new(
-                RATE_LIMIT_MAX_REQUESTS,
-                RATE_LIMIT_WINDOW,
-            )),
+            rate_limiter: Arc::new(RateLimiter::new(RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW)),
             apiv11_base,
             core_item_data_url,
             base_backoff,
         })
     }
 
-    pub async fn characters(&self) -> Result<Vec<Category>, GbError> {
-        let key = format!("categories:{CHARACTER_SKINS_CATEGORY_ID}");
+    /// Subcategories of a root category (30305 Character Skins, 30702 Bangboo Skins, ...).
+    pub async fn characters(&self, root_id: u32) -> Result<Vec<Category>, GbError> {
+        let key = format!("categories:{root_id}");
         let url = format!("{}/Mod/Categories", self.apiv11_base);
         let query = vec![
-            (
-                "_idCategoryRow".to_string(),
-                CHARACTER_SKINS_CATEGORY_ID.to_string(),
-            ),
+            ("_idCategoryRow".to_string(), root_id.to_string()),
             ("_sSort".to_string(), "a_to_z".to_string()),
         ];
 
@@ -155,6 +151,29 @@ impl GameBananaClient {
         .await
     }
 
+    pub async fn root_categories(&self) -> Result<Vec<RootCategory>, GbError> {
+        let url = format!("{}/Game/{ZZZ_GAME_ID}/ProfilePage", self.apiv11_base);
+        self.cached_fetch("root_categories", LONG_TTL_SECS, || async {
+            let body = self.get_with_retry(&url, &[]).await?;
+            parse_root_categories(&body)
+        })
+        .await
+    }
+
+    pub async fn trending(&self) -> Result<Vec<TopSub>, GbError> {
+        let url = format!("{}/Game/{ZZZ_GAME_ID}/TopSubs", self.apiv11_base);
+        self.cached_fetch("trending", DEFAULT_TTL_SECS, || async {
+            let body = self.get_with_retry(&url, &[]).await?;
+            parse_top_subs(&body)
+        })
+        .await
+    }
+
+    /// Waits for a slot in the shared request limiter (for image fetches outside this client).
+    pub async fn throttle(&self) {
+        self.rate_limiter.acquire().await;
+    }
+
     pub async fn list_mods(
         &self,
         cat: Option<u32>,
@@ -162,21 +181,41 @@ impl GameBananaClient {
         sort: Sort,
         search: Option<&str>,
     ) -> Result<Page<ModSummary>, GbError> {
+        self.list_mods_ext(cat, page, sort, search, DEFAULT_PER_PAGE, false)
+            .await
+    }
+
+    /// `featured` only applies to the Index path; title search goes through Subfeed, which has no such filter.
+    pub async fn list_mods_ext(
+        &self,
+        cat: Option<u32>,
+        page: u32,
+        sort: Sort,
+        search: Option<&str>,
+        per_page: u32,
+        featured: bool,
+    ) -> Result<Page<ModSummary>, GbError> {
+        if !(1..=MAX_PER_PAGE).contains(&per_page) {
+            return Err(GbError::InvalidInput(format!(
+                "per_page must be between 1 and {MAX_PER_PAGE}, got {per_page}"
+            )));
+        }
         let page = page.max(1);
         let search_trimmed = search.map(str::trim).filter(|s| !s.is_empty());
         let key = format!(
-            "mods:cat={}:page={page}:sort={}:q={}",
+            "mods:cat={}:page={page}:sort={}:q={}:pp={per_page}:feat={featured}",
             cat.map(|c| c.to_string()).unwrap_or_default(),
             sort.cache_key(),
             search_trimmed.unwrap_or("")
         );
+        let per_page_str = per_page.to_string();
 
         self.cached_fetch(&key, DEFAULT_TTL_SECS, || async {
             if let Some(q) = search_trimmed {
                 // apiv11/Mod/Index ignores _sName/_sSearchString; Subfeed handles title search.
                 let url = format!("{}/Game/{ZZZ_GAME_ID}/Subfeed", self.apiv11_base);
                 let query = vec![
-                    ("_nPerpage".to_string(), "15".to_string()),
+                    ("_nPerpage".to_string(), per_page_str.clone()),
                     ("_nPage".to_string(), page.to_string()),
                     ("_sSort".to_string(), sort.as_subfeed_sort().to_string()),
                     ("_sName".to_string(), q.to_string()),
@@ -190,7 +229,7 @@ impl GameBananaClient {
             } else {
                 let url = format!("{}/Mod/Index", self.apiv11_base);
                 let mut query = vec![
-                    ("_nPerpage".to_string(), "15".to_string()),
+                    ("_nPerpage".to_string(), per_page_str.clone()),
                     ("_nPage".to_string(), page.to_string()),
                     (
                         "_aFilters[Generic_Game]".to_string(),
@@ -198,6 +237,13 @@ impl GameBananaClient {
                     ),
                     ("_sSort".to_string(), sort.as_index_sort().to_string()),
                 ];
+                if featured {
+                    // Only the literal "true" works; "1" is silently ignored.
+                    query.push((
+                        "_aFilters[Generic_WasFeatured]".to_string(),
+                        "true".to_string(),
+                    ));
+                }
                 if let Some(cat_id) = cat {
                     query.push((
                         "_aFilters[Generic_Category]".to_string(),
@@ -326,7 +372,12 @@ impl GameBananaClient {
         Ok(())
     }
 
-    async fn cached_fetch<T, F, Fut>(&self, key: &str, ttl_secs: i64, fetch: F) -> Result<T, GbError>
+    async fn cached_fetch<T, F, Fut>(
+        &self,
+        key: &str,
+        ttl_secs: i64,
+        fetch: F,
+    ) -> Result<T, GbError>
     where
         T: Serialize + DeserializeOwned,
         F: FnOnce() -> Fut,
@@ -420,8 +471,7 @@ impl GameBananaClient {
             match response {
                 Ok(resp) => {
                     let status = resp.status();
-                    if (status.as_u16() == 429 || status.as_u16() == 503) && attempt < MAX_RETRIES
-                    {
+                    if (status.as_u16() == 429 || status.as_u16() == 503) && attempt < MAX_RETRIES {
                         let retry_delay = parse_retry_after(resp.headers().get(RETRY_AFTER))
                             .unwrap_or_else(|| self.backoff_delay(attempt));
                         drop(permit);
@@ -565,10 +615,7 @@ mod tests {
         assert!(first.thumb_url.as_deref().unwrap().starts_with("https://"));
         assert_eq!(first.category_id, Some(50548));
         assert_eq!(first.category_name.as_deref(), Some("Severian Lowell"));
-        assert_eq!(
-            first.profile_url,
-            "https://gamebanana.com/mods/742448"
-        );
+        assert_eq!(first.profile_url, "https://gamebanana.com/mods/742448");
 
         let profile = parse_mod_profile(FIXTURE_PROFILE).expect("profile");
         assert_eq!(profile.id, 742448);
@@ -639,12 +686,18 @@ mod tests {
         .expect("client");
 
         // 1. Cold miss -> fetches from mock server.
-        let cats1 = client.characters().await.expect("first fetch");
+        let cats1 = client
+            .characters(CHARACTER_SKINS_CATEGORY_ID)
+            .await
+            .expect("first fetch");
         assert_eq!(cats1.len(), 64);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
 
         // 2. Cache hit -> zero additional HTTP requests.
-        let cats2 = client.characters().await.expect("cache hit");
+        let cats2 = client
+            .characters(CHARACTER_SKINS_CATEGORY_ID)
+            .await
+            .expect("cache hit");
         assert_eq!(cats2.len(), 64);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
 
@@ -660,7 +713,7 @@ mod tests {
         fail_mode.store(true, Ordering::SeqCst);
 
         let cats_stale = client
-            .characters()
+            .characters(CHARACTER_SKINS_CATEGORY_ID)
             .await
             .expect("stale fallback should succeed when upstream returns 500");
         assert_eq!(cats_stale.len(), 64);
@@ -668,7 +721,10 @@ mod tests {
 
         // 4. Recover upstream -> expired cache refreshes cleanly.
         fail_mode.store(false, Ordering::SeqCst);
-        let cats_refreshed = client.characters().await.expect("refresh after recovery");
+        let cats_refreshed = client
+            .characters(CHARACTER_SKINS_CATEGORY_ID)
+            .await
+            .expect("refresh after recovery");
         assert_eq!(cats_refreshed.len(), 64);
         assert_eq!(hits.load(Ordering::SeqCst), 3);
 
@@ -761,7 +817,11 @@ mod tests {
             async move {
                 let n = attempts.fetch_add(1, Ordering::SeqCst);
                 match n {
-                    0 => (429, vec![("Retry-After", "0".to_string())], "rate limited".into()),
+                    0 => (
+                        429,
+                        vec![("Retry-After", "0".to_string())],
+                        "rate limited".into(),
+                    ),
                     1 => (503, vec![], "temporarily unavailable".into()),
                     _ => (200, vec![], FIXTURE_FILESERVERS.to_string()),
                 }
@@ -777,7 +837,10 @@ mod tests {
         )
         .expect("client");
 
-        let servers = client.fileservers().await.expect("should succeed after retries");
+        let servers = client
+            .fileservers()
+            .await
+            .expect("should succeed after retries");
         assert_eq!(servers.len(), 21);
         assert_eq!(attempts.load(Ordering::SeqCst), 3);
 
@@ -797,5 +860,155 @@ mod tests {
             "11 acquisitions should take >= 900ms, took {:?}",
             elapsed
         );
+    }
+
+    #[test]
+    fn index_parses_images_aspect_visibility_and_flags() {
+        let json = r#"{"_aMetadata":{"_nRecordCount":1,"_bIsComplete":true},"_aRecords":[{
+            "_idRow":1,"_sName":"A","_sProfileUrl":"https://gamebanana.com/mods/1",
+            "_sInitialVisibility":"warn","_bHasContentRatings":true,"_bWasFeatured":true,
+            "_aPreviewMedia":{"_aImages":[
+              {"_sBaseUrl":"https://images.gamebanana.com/img/ss/mods","_sFile":"a.jpg",
+               "_sFile100":"100-a.jpg","_sFile220":"220-a.jpg","_sFile530":"530-a.jpg",
+               "_wFile530":530,"_hFile530":265,"_sFile800":"800-a.jpg"},
+              {"_sBaseUrl":"https://images.gamebanana.com/img/ss/mods","_sFile":"b.jpg"}
+            ]}}]}"#;
+        let page = parse_mod_index(json, 1).expect("index");
+        let m = &page.records[0];
+        assert_eq!(m.visibility, "warn");
+        assert!(m.has_content_ratings && m.was_featured);
+        assert_eq!(m.thumb_aspect, Some(2.0));
+        assert_eq!(m.image_urls.len(), 2);
+        let first = &m.image_urls[0];
+        assert_eq!(
+            first.file_800.as_deref(),
+            Some("https://images.gamebanana.com/img/ss/mods/800-a.jpg")
+        );
+        assert_eq!((first.w_530, first.h_530), (Some(530), Some(265)));
+        assert_eq!(first.best_url(), first.file_800.as_deref());
+        let second = &m.image_urls[1];
+        assert_eq!(second.file_530, None);
+        assert_eq!(second.best_url(), second.file.as_deref());
+
+        // Real fixture: visibility and aspect come through for every record.
+        let real = parse_mod_index(FIXTURE_INDEX, 1).expect("index");
+        assert!(real.records.iter().all(|r| !r.visibility.is_empty()));
+        assert!(real.records.iter().all(|r| !r.image_urls.is_empty()));
+        assert!(real.records[0].thumb_aspect.is_some());
+    }
+
+    #[test]
+    fn old_cache_payload_without_new_fields_still_deserializes() {
+        let old = r#"{"id":1,"name":"A","submitter_name":"s","thumb_url":null,"like_count":0,
+            "download_count":0,"view_count":0,"date_added":0,"date_modified":0,
+            "profile_url":"u","category_id":null,"category_name":null}"#;
+        let m: ModSummary = serde_json::from_str(old).expect("old cache row");
+        assert!(m.image_urls.is_empty() && m.thumb_aspect.is_none());
+    }
+
+    #[test]
+    fn profile_parses_content_ratings_and_counts() {
+        let json = r#"{"_idRow":1,"_sName":"A","_sInitialVisibility":"warn",
+            "_aContentRatings":{"st":"Sexual Themes","nu":"Nudity"},
+            "_nDownloadCount":165,"_nLikeCount":33,"_nViewCount":5044,"_tsDateAdded":1794784409}"#;
+        let p = parse_mod_profile(json).expect("profile");
+        assert_eq!(p.visibility, "warn");
+        assert_eq!(
+            p.content_ratings,
+            vec![
+                ContentRating {
+                    code: "nu".into(),
+                    label: "Nudity".into()
+                },
+                ContentRating {
+                    code: "st".into(),
+                    label: "Sexual Themes".into()
+                },
+            ]
+        );
+        assert_eq!(
+            (p.download_count, p.like_count, p.view_count),
+            (165, 33, 5044)
+        );
+        assert_eq!(p.date_added, 1794784409);
+
+        // PHP serializes an empty map as [], and the field may be absent.
+        let empty = parse_mod_profile(r#"{"_idRow":1,"_sName":"A","_aContentRatings":[]}"#)
+            .expect("profile");
+        assert!(empty.content_ratings.is_empty());
+        let fixture = parse_mod_profile(FIXTURE_PROFILE).expect("profile");
+        assert!(!fixture.visibility.is_empty());
+        assert!(!fixture.image_urls.is_empty());
+    }
+
+    #[test]
+    fn parses_top_subs_and_root_categories() {
+        let subs =
+            parse_top_subs(include_str!("../../tests/fixtures/gb_topsubs.json")).expect("topsubs");
+        assert_eq!(subs.len(), 4);
+        assert_eq!(subs[0].id, 743515);
+        assert_eq!(subs[0].name, "Cissia Mashup");
+        assert_eq!(subs[0].period, "today");
+        assert_eq!(subs[0].submitter, "fizzrin");
+        assert_eq!(subs[0].visibility, "show");
+        assert_eq!(subs[0].like_count, 28);
+        assert_eq!(subs[0].root_category.as_deref(), Some("Character Skins"));
+        assert!(subs[0].image_url.as_deref().unwrap().contains("800-90_"));
+        assert!(subs[0].thumb_url.as_deref().unwrap().contains("220-90_"));
+
+        let roots =
+            parse_root_categories(include_str!("../../tests/fixtures/gb_game_profile.json"))
+                .expect("roots");
+        assert_eq!(roots.len(), 4);
+        assert_eq!(roots[0].id, 30305);
+        assert_eq!(roots[0].name, "Character Skins");
+        assert_eq!((roots[0].item_count, roots[0].category_count), (5351, 64));
+        assert_eq!(roots[3].id, 30702);
+        assert!(roots[3].icon_url.is_some());
+    }
+
+    #[tokio::test]
+    async fn list_featured_sends_filter_and_validates_per_page() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_clone = Arc::clone(&seen);
+        let (base_url, server_handle) = spawn_mock_server(move |req, _idx| {
+            let seen = Arc::clone(&seen_clone);
+            async move {
+                seen.lock()
+                    .unwrap()
+                    .push(req.lines().next().unwrap_or("").to_string());
+                (200, vec![], FIXTURE_INDEX.to_string())
+            }
+        })
+        .await;
+        let client = GameBananaClient::with_endpoints(
+            dir.path().join("cache.db"),
+            base_url.clone(),
+            format!("{base_url}/Core/Item/Data"),
+            Duration::from_millis(10),
+        )
+        .expect("client");
+
+        client
+            .list_mods_ext(None, 1, Sort::MostLiked, None, 50, true)
+            .await
+            .expect("featured");
+        let line = seen.lock().unwrap()[0].clone();
+        assert!(
+            line.contains("Generic_WasFeatured%5D=true")
+                || line.contains("Generic_WasFeatured]=true")
+        );
+        assert!(line.contains("_nPerpage=50"));
+        assert!(line.contains("Generic_MostLiked"));
+
+        for bad in [0, 51] {
+            let err = client
+                .list_mods_ext(None, 1, Sort::Recent, None, bad, false)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, GbError::InvalidInput(_)));
+        }
+        server_handle.abort();
     }
 }

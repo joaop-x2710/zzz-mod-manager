@@ -40,6 +40,9 @@ pub enum Sort {
     Recent,
     Popular,
     Updated,
+    MostLiked,
+    MostViewed,
+    Oldest,
 }
 
 impl Sort {
@@ -48,6 +51,9 @@ impl Sort {
             Sort::Recent => "Generic_Newest",
             Sort::Popular => "Generic_MostDownloaded",
             Sort::Updated => "Generic_LatestUpdated",
+            Sort::MostLiked => "Generic_MostLiked",
+            Sort::MostViewed => "Generic_MostViewed",
+            Sort::Oldest => "Generic_Oldest",
         }
     }
 
@@ -56,6 +62,9 @@ impl Sort {
             Sort::Recent => "new",
             Sort::Popular => "default",
             Sort::Updated => "updated",
+            // Subfeed only knows default/new/updated, so these are the closest approximations.
+            Sort::MostLiked | Sort::MostViewed => "default",
+            Sort::Oldest => "new",
         }
     }
 
@@ -64,11 +73,65 @@ impl Sort {
             Sort::Recent => "recent",
             Sort::Popular => "popular",
             Sort::Updated => "updated",
+            Sort::MostLiked => "liked",
+            Sort::MostViewed => "viewed",
+            Sort::Oldest => "oldest",
         }
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct GbImage {
+    pub file: Option<String>,
+    pub file_100: Option<String>,
+    pub file_220: Option<String>,
+    pub file_530: Option<String>,
+    pub file_800: Option<String>,
+    pub w_530: Option<u32>,
+    pub h_530: Option<u32>,
+}
+
+impl GbImage {
+    /// Best variant for a saved gallery copy: 800px, else 530px, else the original.
+    pub fn best_url(&self) -> Option<&str> {
+        self.file_800
+            .as_deref()
+            .or(self.file_530.as_deref())
+            .or(self.file.as_deref())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContentRating {
+    pub code: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RootCategory {
+    pub id: u32,
+    pub name: String,
+    pub item_count: u64,
+    pub category_count: u64,
+    pub icon_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TopSub {
+    pub id: u64,
+    pub name: String,
+    pub profile_url: String,
+    pub image_url: Option<String>,
+    pub thumb_url: Option<String>,
+    pub period: String,
+    pub visibility: String,
+    pub submitter: String,
+    pub like_count: u64,
+    pub root_category: Option<String>,
+}
+
+// No Eq: thumb_aspect is a float.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ModSummary {
     pub id: u64,
     pub name: String,
@@ -82,6 +145,16 @@ pub struct ModSummary {
     pub profile_url: String,
     pub category_id: Option<u32>,
     pub category_name: Option<String>,
+    #[serde(default)]
+    pub visibility: String,
+    #[serde(default)]
+    pub has_content_ratings: bool,
+    #[serde(default)]
+    pub was_featured: bool,
+    #[serde(default)]
+    pub image_urls: Vec<GbImage>,
+    #[serde(default)]
+    pub thumb_aspect: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,6 +190,20 @@ pub struct ModProfile {
     pub files: Vec<GbRemoteFile>,
     pub date_modified: i64,
     pub profile_url: String,
+    #[serde(default)]
+    pub content_ratings: Vec<ContentRating>,
+    #[serde(default)]
+    pub visibility: String,
+    #[serde(default)]
+    pub download_count: u64,
+    #[serde(default)]
+    pub like_count: u64,
+    #[serde(default)]
+    pub view_count: u64,
+    #[serde(default)]
+    pub date_added: i64,
+    #[serde(default)]
+    pub image_urls: Vec<GbImage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -187,6 +274,14 @@ struct RawPreviewImage {
     file_530: Option<String>,
     #[serde(rename = "_sFile220", default)]
     file_220: Option<String>,
+    #[serde(rename = "_sFile100", default)]
+    file_100: Option<String>,
+    #[serde(rename = "_sFile800", default)]
+    file_800: Option<String>,
+    #[serde(rename = "_wFile530", default)]
+    w_530: Option<u32>,
+    #[serde(rename = "_hFile530", default)]
+    h_530: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -223,6 +318,12 @@ struct RawModRecord {
     sub_category: Option<RawCategoryRef>,
     #[serde(rename = "_aRootCategory", default)]
     root_category: Option<RawCategoryRef>,
+    #[serde(rename = "_sInitialVisibility", default)]
+    visibility: Option<String>,
+    #[serde(rename = "_bHasContentRatings", default)]
+    has_content_ratings: bool,
+    #[serde(rename = "_bWasFeatured", default)]
+    was_featured: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,6 +395,61 @@ struct RawProfileResponse {
     date_added: i64,
     #[serde(rename = "_sProfileUrl", default)]
     profile_url: String,
+    // An object (code to label) when present; PHP serializes "none" as [].
+    #[serde(rename = "_aContentRatings", default)]
+    content_ratings: Option<serde_json::Value>,
+    #[serde(rename = "_sInitialVisibility", default)]
+    visibility: Option<String>,
+    #[serde(rename = "_nDownloadCount", default)]
+    download_count: u64,
+    #[serde(rename = "_nLikeCount", default)]
+    like_count: u64,
+    #[serde(rename = "_nViewCount", default)]
+    view_count: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRootCategory {
+    #[serde(rename = "_idRow")]
+    id: u32,
+    #[serde(rename = "_sName")]
+    name: String,
+    #[serde(rename = "_nItemCount", default)]
+    item_count: u64,
+    #[serde(rename = "_nCategoryCount", default)]
+    category_count: u64,
+    #[serde(rename = "_sIconUrl", default)]
+    icon_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGameProfile {
+    #[serde(rename = "_aModRootCategories", default)]
+    root_categories: Vec<RawRootCategory>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawTopSub {
+    #[serde(rename = "_idRow")]
+    id: u64,
+    #[serde(rename = "_sName")]
+    name: String,
+    #[serde(rename = "_sProfileUrl", default)]
+    profile_url: String,
+    #[serde(rename = "_sImageUrl", default)]
+    image_url: Option<String>,
+    #[serde(rename = "_sThumbnailUrl", default)]
+    thumb_url: Option<String>,
+    #[serde(rename = "_sPeriod", default)]
+    period: String,
+    #[serde(rename = "_sInitialVisibility", default)]
+    visibility: Option<String>,
+    #[serde(rename = "_aSubmitter", default)]
+    submitter: Option<RawSubmitter>,
+    #[serde(rename = "_nLikeCount", default)]
+    like_count: u64,
+    #[serde(rename = "_aRootCategory", default)]
+    root_category: Option<RawCategoryRef>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -356,6 +512,80 @@ fn category_id_from_ref(cat: &RawCategoryRef) -> Option<u32> {
     })
 }
 
+fn gb_images(media: Option<&RawPreviewMedia>) -> Vec<GbImage> {
+    let Some(media) = media else {
+        return Vec::new();
+    };
+    media
+        .images
+        .iter()
+        .map(|img| {
+            let base = img.base_url.as_deref();
+            let join = |f: &Option<String>| join_image_url(base, f.as_deref());
+            GbImage {
+                file: join(&img.file),
+                file_100: join(&img.file_100),
+                file_220: join(&img.file_220),
+                file_530: join(&img.file_530),
+                file_800: join(&img.file_800),
+                w_530: img.w_530,
+                h_530: img.h_530,
+            }
+        })
+        .collect()
+}
+
+fn parse_content_ratings(value: Option<&serde_json::Value>) -> Vec<ContentRating> {
+    let Some(serde_json::Value::Object(map)) = value else {
+        return Vec::new();
+    };
+    let mut ratings: Vec<ContentRating> = map
+        .iter()
+        .filter_map(|(code, label)| {
+            Some(ContentRating {
+                code: code.clone(),
+                label: label.as_str()?.to_string(),
+            })
+        })
+        .collect();
+    ratings.sort_by(|a, b| a.code.cmp(&b.code));
+    ratings
+}
+
+pub(crate) fn parse_root_categories(json: &str) -> Result<Vec<RootCategory>, GbError> {
+    let raw: RawGameProfile = serde_json::from_str(json)?;
+    Ok(raw
+        .root_categories
+        .into_iter()
+        .map(|c| RootCategory {
+            id: c.id,
+            name: c.name,
+            item_count: c.item_count,
+            category_count: c.category_count,
+            icon_url: non_empty(c.icon_url),
+        })
+        .collect())
+}
+
+pub(crate) fn parse_top_subs(json: &str) -> Result<Vec<TopSub>, GbError> {
+    let raw: Vec<RawTopSub> = serde_json::from_str(json)?;
+    Ok(raw
+        .into_iter()
+        .map(|t| TopSub {
+            id: t.id,
+            name: t.name,
+            profile_url: t.profile_url,
+            image_url: non_empty(t.image_url),
+            thumb_url: non_empty(t.thumb_url),
+            period: t.period,
+            visibility: t.visibility.unwrap_or_default(),
+            submitter: t.submitter.map(|s| s.name).unwrap_or_default(),
+            like_count: t.like_count,
+            root_category: t.root_category.and_then(|c| non_empty(c.name)),
+        })
+        .collect())
+}
+
 pub(crate) fn parse_categories(json: &str) -> Result<Vec<Category>, GbError> {
     let raw: Vec<RawCategory> = serde_json::from_str(json)?;
     Ok(raw
@@ -388,6 +618,15 @@ pub(crate) fn parse_mod_index(json: &str, page: u32) -> Result<Page<ModSummary>,
                         .or(img.file.as_deref());
                     join_image_url(img.base_url.as_deref(), chosen)
                 });
+            let image_urls = gb_images(r.preview_media.as_ref());
+            let thumb_aspect = r
+                .preview_media
+                .as_ref()
+                .and_then(|pm| pm.images.first())
+                .and_then(|img| match (img.w_530, img.h_530) {
+                    (Some(w), Some(h)) if w > 0 && h > 0 => Some(w as f32 / h as f32),
+                    _ => None,
+                });
             let cat_ref = r.sub_category.as_ref().or(r.root_category.as_ref());
             let category_id = cat_ref.and_then(category_id_from_ref);
             let category_name = cat_ref.and_then(|c| non_empty(c.name.clone()));
@@ -405,6 +644,11 @@ pub(crate) fn parse_mod_index(json: &str, page: u32) -> Result<Page<ModSummary>,
                 profile_url: r.profile_url,
                 category_id,
                 category_name,
+                visibility: r.visibility.unwrap_or_default(),
+                has_content_ratings: r.has_content_ratings,
+                was_featured: r.was_featured,
+                image_urls,
+                thumb_aspect,
             }
         })
         .collect();
@@ -419,6 +663,8 @@ pub(crate) fn parse_mod_index(json: &str, page: u32) -> Result<Page<ModSummary>,
 
 pub(crate) fn parse_mod_profile(json: &str) -> Result<ModProfile, GbError> {
     let raw: RawProfileResponse = serde_json::from_str(json)?;
+    let image_urls = gb_images(raw.preview_media.as_ref());
+    let content_ratings = parse_content_ratings(raw.content_ratings.as_ref());
     let preview_urls = raw
         .preview_media
         .map(|pm| {
@@ -452,6 +698,13 @@ pub(crate) fn parse_mod_profile(json: &str) -> Result<ModProfile, GbError> {
         files: raw.files.into_iter().map(GbRemoteFile::from).collect(),
         date_modified: raw.date_modified.unwrap_or(raw.date_added),
         profile_url: raw.profile_url,
+        content_ratings,
+        visibility: raw.visibility.unwrap_or_default(),
+        download_count: raw.download_count,
+        like_count: raw.like_count,
+        view_count: raw.view_count,
+        date_added: raw.date_added,
+        image_urls,
     })
 }
 

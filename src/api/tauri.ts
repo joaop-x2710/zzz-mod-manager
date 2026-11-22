@@ -7,9 +7,11 @@ import type {
   ModProfile,
   ModSummary,
   Page,
+  RootCategory,
   SettingsDto,
   SortOption,
   ToggleOutcome,
+  TopSub,
 } from "../types/ipc";
 
 export const KNOWN_ZZZ_CHARACTERS: string[] = [
@@ -98,8 +100,20 @@ export function importPaths(paths: string[]): Promise<LibraryModDto[]> {
   return invoke<LibraryModDto[]>("import_paths", { paths });
 }
 
-export function gbCharacters(): Promise<Category[]> {
-  return invoke<Category[]>("gb_characters");
+export function gbCharacters(rootId: number | null = null): Promise<Category[]> {
+  return invoke<Category[]>("gb_characters", { rootId });
+}
+
+export function gbRootCategories(): Promise<RootCategory[]> {
+  return invoke<RootCategory[]>("gb_root_categories");
+}
+
+export function gbTrending(): Promise<TopSub[]> {
+  return invoke<TopSub[]>("gb_trending");
+}
+
+export function gbListFeatured(page: number, perPage: number): Promise<Page<ModSummary>> {
+  return invoke<Page<ModSummary>>("gb_list_featured", { page, perPage });
 }
 
 export function gbList(
@@ -107,8 +121,9 @@ export function gbList(
   page: number,
   sort: SortOption,
   search: string | null,
+  perPage: number | null = null,
 ): Promise<Page<ModSummary>> {
-  return invoke<Page<ModSummary>>("gb_list", { categoryId, page, sort, search });
+  return invoke<Page<ModSummary>>("gb_list", { categoryId, page, sort, search, perPage });
 }
 
 export function gbProfile(modId: number): Promise<ModProfile> {

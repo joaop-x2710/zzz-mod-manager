@@ -1,6 +1,12 @@
 export type DownloadMode = "Default" | "Automatic";
 export type ConflictPolicy = "Replace" | "KeepBoth";
-export type SortOption = "Recent" | "Popular" | "Updated";
+export type SortOption =
+  | "Recent"
+  | "Popular"
+  | "Updated"
+  | "MostLiked"
+  | "MostViewed"
+  | "Oldest";
 
 export interface SettingsDto {
   mods_dir: string | null;
@@ -51,6 +57,7 @@ export interface LibraryModDto {
   character: string;
   character_id: number | null;
   preview_path: string | null;
+  preview_paths?: string[];
   meta: ZmmMeta | null;
   meta_corrupt: boolean;
   has_update: boolean;
@@ -76,6 +83,42 @@ export interface Category {
   item_count: number | null;
 }
 
+export interface GbImage {
+  file: string | null;
+  file_100: string | null;
+  file_220: string | null;
+  file_530: string | null;
+  file_800: string | null;
+  w_530: number | null;
+  h_530: number | null;
+}
+
+export interface ContentRating {
+  code: string;
+  label: string;
+}
+
+export interface RootCategory {
+  id: number;
+  name: string;
+  item_count: number;
+  category_count: number;
+  icon_url: string | null;
+}
+
+export interface TopSub {
+  id: number;
+  name: string;
+  profile_url: string;
+  image_url: string | null;
+  thumb_url: string | null;
+  period: string;
+  visibility: string;
+  submitter: string;
+  like_count: number;
+  root_category: string | null;
+}
+
 export interface ModSummary {
   id: number;
   name: string;
@@ -89,6 +132,11 @@ export interface ModSummary {
   profile_url: string;
   category_id: number | null;
   category_name: string | null;
+  visibility: string;
+  has_content_ratings: boolean;
+  was_featured: boolean;
+  image_urls: GbImage[];
+  thumb_aspect: number | null;
 }
 
 export interface Page<T> {
@@ -110,6 +158,13 @@ export interface ModProfile {
   files: GbRemoteFile[];
   date_modified: number;
   profile_url: string;
+  content_ratings: ContentRating[];
+  visibility: string;
+  download_count: number;
+  like_count: number;
+  view_count: number;
+  date_added: number;
+  image_urls: GbImage[];
 }
 
 export type DownloadStatus =
