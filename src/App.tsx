@@ -30,13 +30,13 @@ import type {
   SettingsDto,
 } from "./types/ipc";
 import { formatError, isDownloadActive } from "./utils/format";
+import { loadContentMode, saveContentMode, type ContentMode } from "./contentMode";
 import { HeaderBar, type AppTab } from "./components/HeaderBar";
 import { LibraryView } from "./components/LibraryView";
 import { BrowseView } from "./components/BrowseView";
 import { ProfileModal } from "./components/ProfileModal";
 import { ConflictModal, type PendingConflictState } from "./components/ConflictModal";
 import { SettingsView } from "./components/SettingsView";
-import { DownloadFooterBar } from "./components/DownloadFooterBar";
 
 interface Notice {
   kind: "warn" | "info";
@@ -76,6 +76,10 @@ export function App() {
   const profileReqIdRef = useRef(0);
 
   const [jobs, setJobs] = useState<DownloadProgress[]>([]);
+  const [importErrors, setImportErrors] = useState<Map<number, string>>(new Map());
+  const [downloadPing, setDownloadPing] = useState(0);
+  const seenJobsRef = useRef<Set<number>>(new Set());
+  const [contentMode, setContentMode] = useState<ContentMode>(loadContentMode);
   const [windowDropActive, setWindowDropActive] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
@@ -129,6 +133,10 @@ export function App() {
 
     void listen<DownloadProgress>("download://progress", (event) => {
       const payload = event.payload;
+      if (!seenJobsRef.current.has(payload.id)) {
+        seenJobsRef.current.add(payload.id);
+        setDownloadPing((n) => n + 1);
+      }
       setJobs((prev) => {
         const idx = prev.findIndex((j) => j.id === payload.id);
         if (idx === -1) return [payload, ...prev];
@@ -142,12 +150,9 @@ export function App() {
     });
 
     void listen<DownloadImportError>("download://import_error", (event) => {
-      const { file_name, error } = event.payload;
-      reportError(
-        file_name
-          ? `Failed to import ${file_name}: ${error}`
-          : `Failed to import downloaded mod: ${error}`,
-      );
+      // Completed is not installed: this can arrive after the job finished and turns the row into an error.
+      const { job_id, error } = event.payload;
+      setImportErrors((prev) => new Map(prev).set(job_id, error));
     }).then((fn) => {
       if (disposed) fn();
       else unlistenImportError = fn;
@@ -259,7 +264,7 @@ export function App() {
         multiple: true,
         filters: [
           {
-            name: "Mod Archives",
+            name: t("dialog.archives"),
             extensions: ["zip", "7z", "rar"],
           },
         ],
@@ -424,13 +429,9 @@ export function App() {
     [reportError],
   );
 
-  const handleDownload = async (modId: number, fileId: number, fileName: string) => {
+  const handleDownload = async (modId: number, fileId: number, _fileName: string) => {
     try {
       await downloadMod(modId, fileId);
-      setNotice({
-        kind: "info",
-        text: t("status.downloadQueued", { name: fileName }),
-      });
     } catch (err) {
       reportError(formatError(err));
     }
@@ -485,6 +486,22 @@ export function App() {
         onOpenModsFolder={() => handleOpenModsFolder(null)}
         modsDirExists={settings.mods_dir_exists}
         updateCount={updateCount}
+        contentMode={contentMode}
+        onChangeContentMode={(mode) => {
+          setContentMode(mode);
+          saveContentMode(mode);
+        }}
+        jobs={jobs}
+        importErrors={importErrors}
+        downloadPing={downloadPing}
+        onCancelJob={handleCancelJob}
+        onDismissJob={(jobId) =>
+          setJobs((prev) => prev.filter((j) => j.id !== jobId))
+        }
+        onClearFinished={() =>
+          setJobs((prev) => prev.filter((j) => isDownloadActive(j.status)))
+        }
+        onGoBrowse={() => setActiveTab("browse")}
       />
 
       <div className="banner-stack">
@@ -554,17 +571,6 @@ export function App() {
           />
         )}
       </main>
-
-      <DownloadFooterBar
-        jobs={jobs}
-        onCancelJob={handleCancelJob}
-        onDismissJob={(jobId) =>
-          setJobs((prev) => prev.filter((j) => j.id !== jobId))
-        }
-        onClearFinished={() =>
-          setJobs((prev) => prev.filter((j) => isDownloadActive(j.status)))
-        }
-      />
 
       <ProfileModal
         modId={profileModId}
