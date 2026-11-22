@@ -41,7 +41,7 @@
   "library.emptyTitle": "No mods yet",
   "library.emptyBody": "Browse GameBanana to download skins, or drop .zip, .7z, .rar archives or mod folders anywhere on this window.",
   "library.emptyBrowse": "Open Browse",
-  "library.filteredEmpty": "No mods match the current filter.",
+  "library.filteredEmpty": "No mods match \"{term}\".",
   "library.clearFilter": "Clear filter",
   "library.selectMod": "Select a mod to see its preview and details.",
   "library.noPreview": "No preview image",
@@ -63,6 +63,8 @@
   "library.corruptMetaNote": "Corrupt .zmm.json: character assignment and metadata changes are blocked for this mod.",
   "library.dropAssignHint": "Drop to assign to {character}",
   "library.photoCounter": "{current} / {total}",
+  "library.photosLabel": "Photos of {name}",
+  "library.photoLabel": "Photo {current} of {total}",
   "library.prevPhoto": "Previous photo",
   "library.nextPhoto": "Next photo",
 

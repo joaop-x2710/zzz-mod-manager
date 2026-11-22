@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { t } from "../i18n";
 import type { LibraryModDto } from "../types/ipc";
 import { KNOWN_ZZZ_CHARACTERS } from "../api/tauri";
+import { Thumb } from "./Thumb";
 
 interface LibraryViewProps {
   mods: LibraryModDto[];
@@ -25,6 +26,150 @@ interface LibraryViewProps {
 
 const ALL_FILTER = "__ALL__";
 const UNSORTED_CHAR = "Unsorted";
+const MAX_PHOTOS = 8;
+
+// preview_paths arrives with the backend batch; until then preview_path is the only photo.
+function modPhotos(mod: LibraryModDto): string[] {
+  const paths = "preview_paths" in mod ? mod.preview_paths : undefined;
+  const list =
+    Array.isArray(paths) && paths.length > 0
+      ? paths.filter((p): p is string => typeof p === "string")
+      : mod.preview_path
+        ? [mod.preview_path]
+        : [];
+  return list.slice(0, MAX_PHOTOS);
+}
+
+function UpdateIcon() {
+  const label = t("library.badgeUpdate");
+  return (
+    <svg className="icon icon-update" viewBox="0 0 20 20" role="img" aria-label={label}>
+      <title>{label}</title>
+      <path d="M10 2.5 16.5 9H12v8.5H8V9H3.5Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ConflictIcon() {
+  const label = t("library.badgeConflict");
+  return (
+    <svg className="icon icon-conflict" viewBox="0 0 20 20" role="img" aria-label={label}>
+      <title>{label}</title>
+      <path d="M10 2.5 18.5 17.5h-17Z" fill="none" stroke="currentColor" strokeWidth="2" />
+      <path d="M10 8v4.5m0 1.5v1.5" stroke="currentColor" strokeWidth="2" />
+    </svg>
+  );
+}
+
+// Native scroll-snap carousel; JS only drives the arrows, keys, counter and thumbs.
+function Gallery({ mod }: { mod: LibraryModDto }) {
+  const photos = modPhotos(mod);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [index, setIndex] = useState(0);
+  const title = mod.meta?.title || mod.display_name;
+  const total = photos.length;
+  const many = total > 1;
+
+  const go = (i: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    track.scrollTo({ left: Math.max(0, Math.min(i, total - 1)) * track.clientWidth });
+  };
+
+  return (
+    <div className="gallery">
+      <div className="gallery-stage">
+        {(mod.has_update || mod.conflicts.length > 0) && (
+          <div className="gallery-chips">
+            {mod.has_update && <span className="badge badge-update">{t("library.badgeUpdate")}</span>}
+            {mod.conflicts.length > 0 && (
+              <span className="badge badge-conflict">{t("library.badgeConflict")}</span>
+            )}
+          </div>
+        )}
+        <div
+          ref={trackRef}
+          className="gallery-track"
+          role="region"
+          aria-label={t("library.photosLabel", { name: title })}
+          tabIndex={many ? 0 : undefined}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (el.clientWidth > 0) setIndex(Math.round(el.scrollLeft / el.clientWidth));
+          }}
+          onKeyDown={(e) => {
+            const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+            if (!step || !many) return;
+            e.preventDefault();
+            go(index + step);
+          }}
+        >
+          {total === 0 ? (
+            <div className="slide">
+              <Thumb src={null} alt="" fit="contain" />
+            </div>
+          ) : (
+            photos.map((path, i) => (
+              <div className="slide" key={i}>
+                <Thumb
+                  src={convertFileSrc(path)}
+                  alt={many ? t("library.photoLabel", { current: i + 1, total }) : title}
+                  fit="contain"
+                  eager={i === 0}
+                />
+              </div>
+            ))
+          )}
+        </div>
+        {many && (
+          <>
+            <button
+              type="button"
+              className="btn nav-arrow prev"
+              aria-label={t("library.prevPhoto")}
+              aria-disabled={index <= 0 ? "true" : undefined}
+              onClick={() => go(index - 1)}
+            >
+              <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="m12.5 4-6 6 6 6" fill="none" stroke="currentColor" strokeWidth="2" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="btn nav-arrow next"
+              aria-label={t("library.nextPhoto")}
+              aria-disabled={index >= total - 1 ? "true" : undefined}
+              onClick={() => go(index + 1)}
+            >
+              <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="m7.5 4 6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" />
+              </svg>
+            </button>
+            <span className="gallery-count tabular" aria-live="polite">
+              {t("library.photoCounter", { current: index + 1, total })}
+            </span>
+          </>
+        )}
+      </div>
+      {many && (
+        <div className="thumbs">
+          {photos.map((path, i) => (
+            <button
+              key={i}
+              type="button"
+              className="thumb-btn"
+              aria-label={t("library.photoLabel", { current: i + 1, total })}
+              aria-current={i === index ? "true" : undefined}
+              onClick={() => go(i)}
+            >
+              <Thumb src={convertFileSrc(path)} alt="" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function LibraryView({
   mods,
@@ -48,7 +193,6 @@ export function LibraryView({
   const [selectedCharacter, setSelectedCharacter] = useState<string>(ALL_FILTER);
   const [draggingModId, setDraggingModId] = useState<string | null>(null);
   const [dropTargetChar, setDropTargetChar] = useState<string | null>(null);
-  const [imgFailedPath, setImgFailedPath] = useState<string | null>(null);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -111,11 +255,6 @@ export function LibraryView({
     [mods, selectedModId],
   );
 
-  // Reset image error state when switching mods or preview paths.
-  useEffect(() => {
-    setImgFailedPath(null);
-  }, [selectedMod?.preview_path, selectedMod?.id]);
-
   // All selectable characters for the detail inspector dropdown.
   const allAssignableCharacters = useMemo(() => {
     const set = new Set<string>(KNOWN_ZZZ_CHARACTERS);
@@ -150,11 +289,6 @@ export function LibraryView({
     const catId = knownCharacterCategories.get(targetChar) ?? null;
     onAssignCharacter(modId, targetChar, catId);
   };
-
-  const previewSrc =
-    selectedMod?.preview_path && selectedMod.preview_path !== imgFailedPath
-      ? convertFileSrc(selectedMod.preview_path)
-      : null;
 
   const selectedHeaderLabel =
     selectedCharacter === ALL_FILTER
@@ -301,7 +435,19 @@ export function LibraryView({
           </div>
         ) : filteredMods.length === 0 ? (
           <div className="empty-state">
-            <p className="empty-copy">{t("library.filteredEmpty")}</p>
+            <p className="empty-copy">
+              {t("library.filteredEmpty", { term: searchQuery.trim() || selectedHeaderLabel })}
+            </p>
+            <button
+              type="button"
+              className="action-btn"
+              onClick={() => {
+                setSearchQuery("");
+                setSelectedCharacter(ALL_FILTER);
+              }}
+            >
+              {t("library.clearFilter")}
+            </button>
           </div>
         ) : (
           <div className="mod-list" role="list">
@@ -315,37 +461,37 @@ export function LibraryView({
                   draggable
                   onDragStart={(e) => handleDragStart(e, mod.id)}
                   onDragEnd={handleDragEnd}
-                  className={`mod-row ${isSelected ? "is-selected" : ""} ${mod.enabled ? "is-enabled" : ""} ${draggingModId === mod.id ? "is-dragging" : ""}`}
-                  onClick={() => onSelectMod(mod.id)}
+                  className={`mod-row${isSelected ? " is-selected" : ""}${mod.enabled ? "" : " is-off"}${draggingModId === mod.id ? " is-dragging" : ""}`}
                 >
                   <button
                     type="button"
-                    className={`toggle-box tabular ${mod.enabled ? "is-on" : ""}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (!isToggling) onToggleMod(mod);
-                    }}
-                    disabled={isToggling}
-                    aria-disabled={isToggling ? "true" : undefined}
-                    aria-pressed={mod.enabled}
-                    aria-label={`${mod.enabled ? "Disable" : "Enable"} ${mod.display_name}`}
+                    className="mod-main"
+                    aria-current={isSelected ? "true" : undefined}
+                    onClick={() => onSelectMod(mod.id)}
                   >
-                    {mod.enabled ? "[x]" : "[ ]"}
+                    <span className="mod-title">{mod.display_name}</span>
+                    {mod.group && <span className="mod-group">{mod.group}</span>}
                   </button>
 
-                  <div className="mod-row-main">
-                    <div className="mod-row-title">{mod.display_name}</div>
-                    {mod.group && <div className="mod-row-group">{mod.group}</div>}
-                  </div>
+                  {/* Above the click layer so tooltips show, so it selects the row itself */}
+                  <span className="mod-flags" onClick={() => onSelectMod(mod.id)}>
+                    {mod.has_update && <UpdateIcon />}
+                    {mod.conflicts.length > 0 && <ConflictIcon />}
+                  </span>
 
-                  <div className="mod-row-badges">
-                    {mod.has_update && (
-                      <span className="badge badge-accent">{t("library.badgeUpdate")}</span>
-                    )}
-                    {mod.conflicts.length > 0 && (
-                      <span className="badge badge-warn">{t("library.badgeConflict")}</span>
-                    )}
-                  </div>
+                  <label className="switch-cell">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="switch"
+                      checked={mod.enabled}
+                      onChange={() => {
+                        if (!isToggling) onToggleMod(mod);
+                      }}
+                      aria-disabled={isToggling ? "true" : undefined}
+                      aria-label={t("library.toggleLabel", { name: mod.display_name })}
+                    />
+                  </label>
                 </div>
               );
             })}
@@ -365,48 +511,24 @@ export function LibraryView({
           </div>
         ) : (
           <div className="detail-scroll">
-            <div className="detail-preview-frame">
-              {previewSrc ? (
-                <img
-                  src={previewSrc}
-                  alt={selectedMod.meta?.title || selectedMod.display_name}
-                  className="detail-preview-img"
-                  onError={() => setImgFailedPath(selectedMod.preview_path)}
-                />
-              ) : (
-                <div className="detail-preview-placeholder">
-                  <span className="tactical-heading">{t("library.noPreview")}</span>
-                </div>
-              )}
-            </div>
+            <Gallery key={selectedMod.id} mod={selectedMod} />
 
-            <div className="detail-title-block">
-              <h3 className="tactical-heading detail-title">
-                {selectedMod.meta?.title || selectedMod.display_name}
-              </h3>
-              <div className="detail-badges">
-                {selectedMod.has_update && (
-                  <span className="badge badge-accent">{t("library.badgeUpdate")}</span>
-                )}
-                {selectedMod.conflicts.length > 0 && (
-                  <span className="badge badge-warn">{t("library.badgeConflict")}</span>
-                )}
-              </div>
-            </div>
+            <h3 className="detail-title">{selectedMod.meta?.title || selectedMod.display_name}</h3>
 
             {selectedMod.meta_corrupt && (
               <div className="inline-warn">{t("library.corruptMetaNote")}</div>
             )}
 
-            <div className="detail-actions-row">
+            <div className="detail-actions">
               <button
                 type="button"
-                className={`btn-toggle-state ${selectedMod.enabled ? "is-on" : ""}`}
-                onClick={() => onToggleMod(selectedMod)}
-                disabled={busyToggleIds.has(selectedMod.id)}
+                className={selectedMod.enabled ? "action-btn" : "btn-primary"}
+                onClick={() => {
+                  if (!busyToggleIds.has(selectedMod.id)) onToggleMod(selectedMod);
+                }}
                 aria-disabled={busyToggleIds.has(selectedMod.id) ? "true" : undefined}
               >
-                {selectedMod.enabled ? t("library.statusOn") : t("library.statusOff")}
+                {selectedMod.enabled ? t("library.disableMod") : t("library.enableMod")}
               </button>
 
               {selectedMod.has_update && (
@@ -432,50 +554,42 @@ export function LibraryView({
               </button>
             </div>
 
-            <dl className="detail-meta-grid">
-              <div className="meta-row">
-                <dt>{t("library.fieldCharacter")}</dt>
-                <dd>
-                  <select
-                    className="tactical-select"
-                    value={selectedMod.character || UNSORTED_CHAR}
-                    disabled={selectedMod.meta_corrupt}
-                    aria-disabled={selectedMod.meta_corrupt ? "true" : undefined}
-                    onChange={(e) => {
-                      const nextChar = e.target.value;
-                      const catId = knownCharacterCategories.get(nextChar) ?? null;
-                      onAssignCharacter(selectedMod.id, nextChar, catId);
-                    }}
-                    aria-label={t("library.fieldCharacter")}
-                  >
-                    <option value={UNSORTED_CHAR}>{t("library.unsorted")}</option>
-                    {allAssignableCharacters.map((charName) => (
-                      <option key={charName} value={charName}>
-                        {charName}
-                      </option>
-                    ))}
-                  </select>
-                </dd>
-              </div>
+            <dl className="meta">
+              <dt>{t("library.fieldCharacter")}</dt>
+              <dd>
+                <select
+                  className="tactical-select"
+                  value={selectedMod.character || UNSORTED_CHAR}
+                  disabled={selectedMod.meta_corrupt}
+                  aria-disabled={selectedMod.meta_corrupt ? "true" : undefined}
+                  onChange={(e) => {
+                    const nextChar = e.target.value;
+                    const catId = knownCharacterCategories.get(nextChar) ?? null;
+                    onAssignCharacter(selectedMod.id, nextChar, catId);
+                  }}
+                  aria-label={t("library.fieldCharacter")}
+                >
+                  <option value={UNSORTED_CHAR}>{t("library.unsorted")}</option>
+                  {allAssignableCharacters.map((charName) => (
+                    <option key={charName} value={charName}>
+                      {charName}
+                    </option>
+                  ))}
+                </select>
+              </dd>
 
-              <div className="meta-row">
-                <dt>{t("library.fieldAuthor")}</dt>
-                <dd>{selectedMod.meta?.author || "-"}</dd>
-              </div>
+              <dt>{t("library.fieldAuthor")}</dt>
+              <dd>{selectedMod.meta?.author || "-"}</dd>
 
-              <div className="meta-row">
-                <dt>{t("library.fieldFile")}</dt>
-                <dd className="mono-cell">
-                  {[selectedMod.meta?.file_name, selectedMod.meta?.version]
-                    .filter(Boolean)
-                    .join(" / ") || "-"}
-                </dd>
-              </div>
+              <dt>{t("library.fieldFile")}</dt>
+              <dd className="mono-cell">
+                {[selectedMod.meta?.file_name, selectedMod.meta?.version]
+                  .filter(Boolean)
+                  .join(" / ") || "-"}
+              </dd>
 
-              <div className="meta-row">
-                <dt>{t("library.fieldFolderId")}</dt>
-                <dd className="mono-cell">{selectedMod.id}</dd>
-              </div>
+              <dt>{t("library.fieldFolderId")}</dt>
+              <dd className="mono-cell">{selectedMod.id}</dd>
             </dl>
 
             {selectedMod.conflicts.length > 0 && (
