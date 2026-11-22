@@ -39,7 +39,7 @@ export function SettingsView({
           <h3 className="tactical-heading section-label">{t("settings.modsDirSection")}</h3>
           <div className="settings-dir-row">
             <div className="settings-dir-path mono-cell">
-              {settings.mods_dir || t("settings.modsDirPlaceholder")}
+              <span>{settings.mods_dir || t("settings.modsDirPlaceholder")}</span>
             </div>
             <span
               className={`badge ${settings.mods_dir_exists ? "badge-ok" : "badge-warn"}`}

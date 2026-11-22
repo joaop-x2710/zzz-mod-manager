@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { t } from "../i18n";
+import { Thumb } from "./Thumb";
 import type { ModProfile } from "../types/ipc";
 import { formatBytes, formatEpochDate, sanitizeHtmlToText } from "../utils/format";
 
@@ -108,20 +109,22 @@ export function ProfileModal({
 
             {activePreviewUrl && (
               <div className="profile-preview-section">
-                <div className="profile-preview-stage">
-                  <img
-                    src={activePreviewUrl}
-                    alt={profile.name}
-                    className="profile-preview-main"
-                  />
-                </div>
+                <Thumb
+                  src={activePreviewUrl}
+                  alt={profile.name}
+                  fit="contain"
+                  eager
+                  className="profile-preview-stage"
+                />
                 {profile.preview_urls.length > 1 && (
                   <div className="profile-preview-strip">
                     {profile.preview_urls.map((url, idx) => (
                       <button
                         key={url}
                         type="button"
-                        className={`strip-thumb-btn ${idx === activePreviewIdx ? "is-active" : ""}`}
+                        className="strip-thumb-btn"
+                        aria-pressed={idx === activePreviewIdx}
+                        aria-label={t("profile.previewN", { n: idx + 1 })}
                         onClick={() => setActivePreviewIdx(idx)}
                       >
                         <img src={url} alt="" className="strip-thumb-img" loading="lazy" />

@@ -2,7 +2,7 @@
 .settings-container {
   flex: 1;
   overflow-y: auto;
-  padding: 16px;
+  padding: var(--space-4);
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -10,17 +10,17 @@
 
 .settings-panel {
   width: 100%;
-  max-width: 720px;
+  max-inline-size: 48rem;
   border: 1px solid var(--line);
   background: var(--panel);
 }
 
 .settings-section {
-  padding: 14px;
+  padding: var(--space-5);
   border-bottom: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .settings-section:last-child {
@@ -30,14 +30,21 @@
 .settings-dir-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .settings-dir-path {
   flex: 1;
-  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  min-block-size: var(--control-md);
+  padding-inline: var(--space-3);
   border: 1px solid var(--line);
   background: var(--bg);
+  min-width: 0;
+}
+
+.settings-dir-path > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -46,9 +53,8 @@
 .radio-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .settings-select {
-  max-width: 280px;
+  max-inline-size: 20rem;
 }
