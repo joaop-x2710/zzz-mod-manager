@@ -621,6 +621,7 @@ export function App() {
 
       <ConflictModal
         pending={pendingConflict}
+        mods={mods}
         busy={resolvingConflict}
         onResolve={handleResolveConflict}
         onCancel={() => setPendingConflict(null)}
