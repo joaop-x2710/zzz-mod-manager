@@ -137,17 +137,28 @@ function useFeed(
     genRef.current += 1;
     busyRef.current = false;
     pageRef.current = 0;
+    targetRef.current = 0;
     setFeed(EMPTY_FEED);
     loadNext();
   }, [key, loadNext]);
 
-  // Hide mode: a page that came back fully hidden adds nothing, so fetch the next one.
+  // Hide mode: most pages are mostly sensitive, so keep fetching until the user's request
+  // (initial load or one Load more) has added about perPage visible mods.
+  const shown = (items: ModSummary[]) => items.filter((m) => !isSensitive(m.visibility)).length;
+  const itemsRef = useRef<ModSummary[]>([]);
+  itemsRef.current = feed.items;
+  const targetRef = useRef(0);
   useEffect(() => {
     if (!hiding || feed.loading || feed.done || feed.error || feed.lastBatch.length === 0) return;
-    if (feed.lastBatch.every((m) => isSensitive(m.visibility))) loadNext();
+    if (shown(feed.items) < Math.max(targetRef.current, perPageRef.current)) loadNext();
   }, [feed, hiding, loadNext]);
 
-  return { feed, loadNext, perPage: perPageRef.current };
+  const loadMore = useCallback(() => {
+    targetRef.current = shown(itemsRef.current) + perPageRef.current;
+    loadNext();
+  }, [loadNext]);
+
+  return { feed, loadNext: loadMore, perPage: perPageRef.current };
 }
 
 export function BrowseView({ categories, installedGbIds, contentMode, onOpenProfile, onError }: BrowseViewProps) {
