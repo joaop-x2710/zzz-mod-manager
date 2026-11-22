@@ -116,6 +116,8 @@
   "content.mode.blur": "Blur",
   "content.mode.hide": "Hide",
   "content.alwaysShown": "Unrated and Rating Pending mods are always shown.",
+  "content.categories": "Categories",
+  "content.uncheckedShown": "Unchecked categories are shown even in Blur and Hide.",
   "content.review": "Review",
   "content.reviewLabel": "Review {name}",
 

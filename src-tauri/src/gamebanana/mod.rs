@@ -23,6 +23,8 @@ const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(1);
 const MAX_RETRIES: u32 = 3;
 const DEFAULT_TTL_SECS: i64 = 10 * 60;
 const LONG_TTL_SECS: i64 = 6 * 60 * 60;
+const RATINGS_TTL_SECS: i64 = 30 * 24 * 3600;
+const MAX_RATINGS_IDS: usize = 50;
 const BULK_MDATE_CHUNK_SIZE: usize = 50;
 const DEFAULT_PER_PAGE: u32 = 15;
 const MAX_PER_PAGE: u32 = 50;
@@ -266,6 +268,36 @@ impl GameBananaClient {
             parse_mod_profile(&body)
         })
         .await
+    }
+
+    /// Content ratings only come from the ~30 KB profile, so only the ratings are cached, per mod.
+    /// A mod that fails to load is left out of the result.
+    pub async fn content_ratings(&self, ids: &[u64]) -> Result<Vec<RatingsEntry>, GbError> {
+        let mut seen = HashSet::with_capacity(ids.len());
+        let unique: Vec<u64> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+        if unique.len() > MAX_RATINGS_IDS {
+            return Err(GbError::InvalidInput(format!(
+                "at most {MAX_RATINGS_IDS} ids per call, got {}",
+                unique.len()
+            )));
+        }
+
+        let fetches = unique.into_iter().map(|id| async move {
+            let url = format!("{}/Mod/{id}/ProfilePage", self.apiv11_base);
+            let ratings = self
+                .cached_fetch(&format!("ratings:{id}"), RATINGS_TTL_SECS, || async {
+                    let body = self.get_with_retry(&url, &[]).await?;
+                    parse_mod_profile(&body).map(|p| p.content_ratings)
+                })
+                .await
+                .ok()?;
+            Some(RatingsEntry { id, ratings })
+        });
+        Ok(futures::future::join_all(fetches)
+            .await
+            .into_iter()
+            .flatten()
+            .collect())
     }
 
     pub async fn fileservers(&self) -> Result<Vec<FileServer>, GbError> {
@@ -965,6 +997,67 @@ mod tests {
         assert_eq!((roots[0].item_count, roots[0].category_count), (5351, 64));
         assert_eq!(roots[3].id, 30702);
         assert!(roots[3].icon_url.is_some());
+    }
+
+    #[tokio::test]
+    async fn content_ratings_caches_per_id_and_omits_failures() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hits = Arc::new(Mutex::new(HashMap::<u64, usize>::new()));
+        let hits_clone = Arc::clone(&hits);
+        let (base_url, server_handle) = spawn_mock_server(move |req, _idx| {
+            let hits = Arc::clone(&hits_clone);
+            async move {
+                let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
+                let id: u64 = path
+                    .trim_start_matches("/Mod/")
+                    .trim_end_matches("/ProfilePage")
+                    .parse()
+                    .unwrap_or(0);
+                *hits.lock().unwrap().entry(id).or_default() += 1;
+                if id == 2 {
+                    (500, vec![], r#"{"error":"down"}"#.to_string())
+                } else {
+                    let body = format!(
+                        r#"{{"_idRow":{id},"_sName":"A","_aContentRatings":{{"sa":"Skimpy Attire"}}}}"#
+                    );
+                    (200, vec![], body)
+                }
+            }
+        })
+        .await;
+        let client = GameBananaClient::with_endpoints(
+            dir.path().join("cache.db"),
+            base_url.clone(),
+            format!("{base_url}/Core/Item/Data"),
+            Duration::from_millis(10),
+        )
+        .expect("client");
+
+        let sa = vec![ContentRating {
+            code: "sa".into(),
+            label: "Skimpy Attire".into(),
+        }];
+        for _ in 0..2 {
+            let res = client.content_ratings(&[1, 2, 3, 1]).await.expect("ratings");
+            assert_eq!(
+                res,
+                vec![
+                    RatingsEntry { id: 1, ratings: sa.clone() },
+                    RatingsEntry { id: 3, ratings: sa.clone() },
+                ]
+            );
+        }
+        {
+            let hits = hits.lock().unwrap();
+            assert_eq!(hits.get(&1), Some(&1), "second call must come from the cache");
+            assert_eq!(hits.get(&3), Some(&1));
+            assert_eq!(hits.get(&2), Some(&2), "a failed id is not cached");
+        }
+
+        let too_many: Vec<u64> = (1..=51).collect();
+        let err = client.content_ratings(&too_many).await.unwrap_err();
+        assert!(matches!(err, GbError::InvalidInput(_)));
+        server_handle.abort();
     }
 
     #[tokio::test]

@@ -7,6 +7,7 @@ import type {
   ModProfile,
   ModSummary,
   Page,
+  RatingsEntry,
   RootCategory,
   SettingsDto,
   SortOption,
@@ -128,6 +129,10 @@ export function gbList(
 
 export function gbProfile(modId: number): Promise<ModProfile> {
   return invoke<ModProfile>("gb_profile", { modId });
+}
+
+export function gbContentRatings(ids: number[]): Promise<RatingsEntry[]> {
+  return invoke<RatingsEntry[]>("gb_content_ratings", { ids });
 }
 
 export function downloadMod(modId: number, fileId: number | null): Promise<number> {

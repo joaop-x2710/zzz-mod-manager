@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { t } from "../i18n";
-import type { ContentMode } from "../contentMode";
+import { KNOWN_RATINGS, type ContentMode } from "../contentMode";
 import type { DownloadProgress } from "../types/ipc";
 import { DownloadsMenu } from "./DownloadsMenu";
 
@@ -20,6 +20,9 @@ interface HeaderBarProps {
   updateCount: number;
   contentMode: ContentMode;
   onChangeContentMode: (mode: ContentMode) => void;
+  ratingOff: Set<string>;
+  ratingLabels: Record<string, string>;
+  onToggleRating: (code: string, checked: boolean) => void;
   jobs: DownloadProgress[];
   importErrors: Map<number, string>;
   downloadPing: number;
@@ -40,6 +43,9 @@ export function HeaderBar({
   updateCount,
   contentMode,
   onChangeContentMode,
+  ratingOff,
+  ratingLabels,
+  onToggleRating,
   jobs,
   importErrors,
   downloadPing,
@@ -167,6 +173,23 @@ export function HeaderBar({
               ))}
             </div>
           </fieldset>
+          <fieldset className="cf-ratings">
+            <legend>{t("content.categories")}</legend>
+            {[...Object.entries(KNOWN_RATINGS), ...Object.entries(ratingLabels).filter(([code]) => !(code in KNOWN_RATINGS))].map(
+              ([code, label]) => (
+                <label key={code} className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={!ratingOff.has(code)}
+                    disabled={contentMode === "show"}
+                    onChange={(e) => onToggleRating(code, e.target.checked)}
+                  />
+                  {label}
+                </label>
+              ),
+            )}
+          </fieldset>
+          <p className="cf-note">{t("content.uncheckedShown")}</p>
           <p className="cf-note">{t("content.alwaysShown")}</p>
         </div>
       </div>

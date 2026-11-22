@@ -108,6 +108,12 @@ pub struct ContentRating {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RatingsEntry {
+    pub id: u64,
+    pub ratings: Vec<ContentRating>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RootCategory {
     pub id: u32,
     pub name: String,

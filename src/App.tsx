@@ -30,7 +30,16 @@ import type {
   SettingsDto,
 } from "./types/ipc";
 import { formatError, isDownloadActive } from "./utils/format";
-import { loadContentMode, saveContentMode, type ContentMode } from "./contentMode";
+import {
+  KNOWN_RATINGS,
+  loadContentMode,
+  loadRatingLabels,
+  loadRatingOff,
+  saveContentMode,
+  saveRatingLabels,
+  saveRatingOff,
+  type ContentMode,
+} from "./contentMode";
 import { HeaderBar, type AppTab } from "./components/HeaderBar";
 import { LibraryView } from "./components/LibraryView";
 import { BrowseView } from "./components/BrowseView";
@@ -80,6 +89,17 @@ export function App() {
   const [downloadPing, setDownloadPing] = useState(0);
   const seenJobsRef = useRef<Set<number>>(new Set());
   const [contentMode, setContentMode] = useState<ContentMode>(loadContentMode);
+  const [ratingOff, setRatingOff] = useState<Set<string>>(loadRatingOff);
+  const [ratingLabels, setRatingLabels] = useState<Record<string, string>>(loadRatingLabels);
+  const learnRatingLabels = useCallback((found: Record<string, string>) => {
+    setRatingLabels((prev) => {
+      const fresh = Object.entries(found).filter(([code, label]) => !(code in KNOWN_RATINGS) && prev[code] !== label);
+      if (fresh.length === 0) return prev;
+      const next = { ...prev, ...Object.fromEntries(fresh) };
+      saveRatingLabels(next);
+      return next;
+    });
+  }, []);
   const [windowDropActive, setWindowDropActive] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
@@ -491,6 +511,15 @@ export function App() {
           setContentMode(mode);
           saveContentMode(mode);
         }}
+        ratingOff={ratingOff}
+        ratingLabels={ratingLabels}
+        onToggleRating={(code, checked) => {
+          const next = new Set(ratingOff);
+          if (checked) next.delete(code);
+          else next.add(code);
+          setRatingOff(next);
+          saveRatingOff(next);
+        }}
         jobs={jobs}
         importErrors={importErrors}
         downloadPing={downloadPing}
@@ -557,6 +586,8 @@ export function App() {
             categories={categories}
             installedGbIds={installedGbIds}
             contentMode={contentMode}
+            ratingOff={ratingOff}
+            onLearnRatingLabels={learnRatingLabels}
             onOpenProfile={handleOpenProfile}
             onError={reportError}
           />

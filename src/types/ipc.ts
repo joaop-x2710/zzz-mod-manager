@@ -167,6 +167,11 @@ export interface ModProfile {
   image_urls: GbImage[];
 }
 
+export interface RatingsEntry {
+  id: number;
+  ratings: ContentRating[];
+}
+
 export type DownloadStatus =
   | "Queued"
   | "Probing"
