@@ -1,259 +1,864 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { t } from "../i18n";
-import type { Category, ModSummary, Page, SortOption } from "../types/ipc";
-import { gbList } from "../api/tauri";
-import { formatError } from "../utils/format";
+import type { Category, ModSummary, Page, RootCategory, SortOption } from "../types/ipc";
+import { gbCharacters, gbList, gbListFeatured, gbProfile, gbRootCategories, gbTrending } from "../api/tauri";
+import { formatError, sanitizeHtmlToText } from "../utils/format";
+import type { ContentMode } from "../contentMode";
+import { Thumb } from "./Thumb";
 
 interface BrowseViewProps {
   categories: Category[];
   installedGbIds: Set<number>;
+  contentMode: ContentMode;
   onOpenProfile: (modId: number) => void;
   onError: (msg: string) => void;
 }
 
-export function BrowseView({
-  categories,
-  installedGbIds,
-  onOpenProfile,
-  onError,
-}: BrowseViewProps) {
-  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
+// Root categories that have a character list (Character Skins, Bangboo Skins).
+const SKIN_ROOTS = new Set([30305, 30702]);
+const CHARACTER_SKINS = 30305;
+const MAX_LOAD_MORE = 3;
+
+type View = "home" | "all" | number;
+
+// Shared by cards, heroes and the rail: what each tile needs to render.
+interface Tile {
+  id: number;
+  name: string;
+  submitter: string;
+  likes: number;
+  image: string | null;
+  thumb: string | null;
+  visibility: string;
+}
+
+interface Filter {
+  mode: ContentMode;
+  revealed: Set<number>;
+  reveal: (id: number) => void;
+}
+
+const isSensitive = (visibility: string) => visibility !== "show";
+const isHidden = (f: Filter, visibility: string) => f.mode === "hide" && isSensitive(visibility);
+const isBlurred = (f: Filter, id: number, visibility: string) =>
+  f.mode === "blur" && isSensitive(visibility) && !f.revealed.has(id);
+
+const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+const num = (n: number) => n.toLocaleString("en-US");
+
+const remPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+
+// Cards to fill the scroll viewport plus one row, from the same metrics as .browse .grid.
+function batchSize(el: HTMLElement | null): number {
+  if (!el) return 12;
+  const rem = remPx();
+  const gap = rem;
+  const width = el.clientWidth - 2 * rem;
+  const cols = Math.max(1, Math.floor((width + gap) / (16 * rem + gap)));
+  const colW = (width - (cols - 1) * gap) / cols;
+  const rowH = (colW * 10) / 16 + 6 * rem + gap;
+  const rows = Math.ceil(el.clientHeight / rowH) + 1;
+  return Math.min(50, Math.max(12, cols * rows));
+}
+
+function summaryTile(m: ModSummary): Tile {
+  const img = m.image_urls[0];
+  return {
+    id: m.id,
+    name: m.name,
+    submitter: m.submitter_name,
+    likes: m.like_count,
+    image: img?.file_800 ?? img?.file_530 ?? m.thumb_url,
+    thumb: m.thumb_url,
+    visibility: m.visibility,
+  };
+}
+
+interface Feed {
+  items: ModSummary[];
+  lastBatch: ModSummary[];
+  done: boolean;
+  loading: boolean;
+  error: string | null;
+}
+const EMPTY_FEED: Feed = { items: [], lastBatch: [], done: false, loading: false, error: null };
+
+// Paged GameBanana feed. Resets when `key` changes; answers from an older key are dropped.
+function useFeed(
+  key: string,
+  fetchPage: (page: number, perPage: number) => Promise<Page<ModSummary>>,
+  getPerPage: () => number,
+  hiding: boolean,
+) {
+  const [feed, setFeed] = useState<Feed>(EMPTY_FEED);
+  const genRef = useRef(0);
+  const busyRef = useRef(false);
+  const pageRef = useRef(0);
+  // perPage is fixed per feed: pages are page x perPage, a resize mid-scroll would skip mods.
+  const perPageRef = useRef(12);
+  const fetchRef = useRef(fetchPage);
+  fetchRef.current = fetchPage;
+  const perPageFn = useRef(getPerPage);
+  perPageFn.current = getPerPage;
+
+  const loadNext = useCallback(() => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const gen = genRef.current;
+    if (pageRef.current === 0) perPageRef.current = perPageFn.current();
+    setFeed((f) => ({ ...f, loading: true, error: null }));
+    fetchRef
+      .current(pageRef.current + 1, perPageRef.current)
+      .then((res) => {
+        if (gen !== genRef.current) return;
+        pageRef.current += 1;
+        setFeed((f) => {
+          const seen = new Set(f.items.map((m) => m.id));
+          const fresh = res.records.filter((m) => !seen.has(m.id));
+          return {
+            items: [...f.items, ...fresh],
+            lastBatch: fresh,
+            done: res.is_completed || res.records.length === 0,
+            loading: false,
+            error: null,
+          };
+        });
+      })
+      .catch((err) => {
+        if (gen !== genRef.current) return;
+        setFeed((f) => ({ ...f, loading: false, error: formatError(err) }));
+      })
+      .finally(() => {
+        if (gen === genRef.current) busyRef.current = false;
+      });
+  }, []);
+
+  useEffect(() => {
+    genRef.current += 1;
+    busyRef.current = false;
+    pageRef.current = 0;
+    setFeed(EMPTY_FEED);
+    loadNext();
+  }, [key, loadNext]);
+
+  // Hide mode: a page that came back fully hidden adds nothing, so fetch the next one.
+  useEffect(() => {
+    if (!hiding || feed.loading || feed.done || feed.error || feed.lastBatch.length === 0) return;
+    if (feed.lastBatch.every((m) => isSensitive(m.visibility))) loadNext();
+  }, [feed, hiding, loadNext]);
+
+  return { feed, loadNext, perPage: perPageRef.current };
+}
+
+export function BrowseView({ categories, installedGbIds, contentMode, onOpenProfile, onError }: BrowseViewProps) {
+  const [roots, setRoots] = useState<RootCategory[]>([]);
+  const [view, setView] = useState<View>("home");
+  const [charId, setCharId] = useState<number | null>(null);
+  const [chars, setChars] = useState<Record<number, Category[]>>({});
   const [sort, setSort] = useState<SortOption>("Recent");
   const [searchDraft, setSearchDraft] = useState("");
   const [searchApplied, setSearchApplied] = useState("");
-  const [page, setPage] = useState(1);
-  const [data, setData] = useState<Page<ModSummary> | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [revealed, setRevealed] = useState<Set<number>>(() => new Set());
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const filter = useMemo<Filter>(
+    () => ({
+      mode: contentMode,
+      revealed,
+      reveal: (id) => setRevealed((prev) => new Set(prev).add(id)),
+    }),
+    [contentMode, revealed],
+  );
+
+  useEffect(() => {
+    void gbRootCategories()
+      .then(setRoots)
+      .catch((err) => onError(formatError(err)));
+  }, [onError]);
+
+  const isSkinRoot = typeof view === "number" && SKIN_ROOTS.has(view);
+  const charList = typeof view === "number" ? (view === CHARACTER_SKINS && categories.length ? categories : chars[view]) : undefined;
+
+  useEffect(() => {
+    if (!isSkinRoot || typeof view !== "number" || charList) return;
+    let cancelled = false;
+    void gbCharacters(view)
+      .then((list) => !cancelled && setChars((prev) => ({ ...prev, [view]: list })))
+      .catch((err) => !cancelled && onError(formatError(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [isSkinRoot, view, charList, onError]);
 
   // Debounce live typing into searchApplied.
   useEffect(() => {
     const next = searchDraft.trim();
     if (next === searchApplied) return;
-    const timer = window.setTimeout(() => {
-      setSearchApplied(next);
-      setPage(1);
-    }, 350);
+    const timer = window.setTimeout(() => setSearchApplied(next), 350);
     return () => window.clearTimeout(timer);
   }, [searchDraft, searchApplied]);
 
+  const setSearch = (term: string) => {
+    setSearchDraft(term);
+    setSearchApplied(term);
+  };
+
+  const openView = (next: View, nextSort: SortOption = sort) => {
+    setView(next);
+    setCharId(null);
+    setSort(nextSort);
+    setSearch("");
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
+  const rootName = typeof view === "number" ? roots.find((r) => r.id === view)?.name ?? "" : t("browse.allMods");
+  const charName = charId !== null ? charList?.find((c) => c.id === charId)?.name : undefined;
+  const title = charName ?? rootName;
+  const categoryId = charId ?? (typeof view === "number" ? view : null);
+
+  return (
+    <div className={`browse${isSkinRoot ? "" : " no-chars"}`}>
+      {isSkinRoot && (
+        <CharList
+          key={view}
+          chars={charList}
+          selectedId={charId}
+          onSelect={(id) => {
+            setCharId(id);
+            scrollRef.current?.scrollTo({ top: 0 });
+          }}
+          onSearchMods={(term) => {
+            setCharId(null);
+            setSearch(term);
+          }}
+        />
+      )}
+
+      <div className="browse-main">
+        <nav className="catbar" aria-label={t("browse.categoriesHeader")}>
+          <button type="button" aria-current={view === "home" ? "page" : undefined} onClick={() => openView("home")}>
+            {t("browse.home")}
+          </button>
+          {roots.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              aria-current={view === r.id ? "page" : undefined}
+              onClick={() => openView(r.id)}
+            >
+              {r.name}
+            </button>
+          ))}
+        </nav>
+
+        <div className="browse-scroll" ref={scrollRef}>
+          {view === "home" ? (
+            <Home
+              scrollRef={scrollRef}
+              filter={filter}
+              installedGbIds={installedGbIds}
+              onOpen={onOpenProfile}
+              onBrowseAll={() => openView("all", "MostLiked")}
+            />
+          ) : (
+            <Listing
+              scrollRef={scrollRef}
+              title={title}
+              categoryId={categoryId}
+              sort={sort}
+              search={searchApplied}
+              searchDraft={searchDraft}
+              filter={filter}
+              installedGbIds={installedGbIds}
+              onOpen={onOpenProfile}
+              onSort={setSort}
+              onSearchDraft={setSearchDraft}
+              onSearchSubmit={() => setSearch(searchDraft.trim())}
+              onClearSearch={() => setSearch("")}
+              onShowAll={() => (charId !== null ? setCharId(null) : openView("all"))}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CharList({
+  chars,
+  selectedId,
+  onSelect,
+  onSearchMods,
+}: {
+  chars: Category[] | undefined;
+  selectedId: number | null;
+  onSelect: (id: number | null) => void;
+  onSearchMods: (term: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const q = fold(query);
+  const matches = (chars ?? []).filter((c) => fold(c.name).includes(q));
+  const term = query.trim();
+
+  return (
+    <aside aria-label={t("browse.charFilterLabel")}>
+      <div className="find-char">
+        <input
+          className="field"
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && matches[0]) onSelect(matches[0].id);
+          }}
+          placeholder={t("browse.charFilterPlaceholder")}
+          aria-label={t("browse.charFilterLabel")}
+          autoComplete="off"
+        />
+      </div>
+      <ul className="cat-list">
+        <li>
+          <button type="button" className="cat-btn" aria-pressed={selectedId === null} onClick={() => onSelect(null)}>
+            <span className="char-name">{t("browse.allChars")}</span>
+          </button>
+        </li>
+        {matches.map((c) => (
+          <li key={c.id}>
+            <button type="button" className="cat-btn" aria-pressed={selectedId === c.id} onClick={() => onSelect(c.id)}>
+              {c.icon_url ? <CharIcon src={c.icon_url} /> : <span className="cat-icon" aria-hidden="true" />}
+              <span className="char-name">{c.name}</span>
+              {c.item_count !== null && <span className="char-count">{num(c.item_count)}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {chars && term && matches.length === 0 && (
+        <div className="find-empty">
+          <p>{t("browse.charFilterEmpty", { term })}</p>
+          <button type="button" className="btn" onClick={() => onSearchMods(term)}>
+            {t("browse.charFilterSearchMods", { term })}
+          </button>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+// Icons below 50px natural size are capped at 2rem so they are not upscaled into mush.
+function CharIcon({ src }: { src: string }) {
+  const [small, setSmall] = useState(false);
+  return (
+    <img
+      className={`cat-icon${small ? " is-small" : ""}`}
+      src={src}
+      alt=""
+      width={40}
+      height={40}
+      loading="lazy"
+      decoding="async"
+      onLoad={(e) => setSmall(e.currentTarget.naturalWidth < 50)}
+    />
+  );
+}
+
+interface TileProps {
+  tile: Tile;
+  filter: Filter;
+  onOpen: (id: number) => void;
+}
+
+function ReviewButton({ tile, filter }: { tile: Tile; filter: Filter }) {
+  return (
+    <button
+      type="button"
+      className="btn review-btn"
+      aria-label={t("content.reviewLabel", { name: tile.name })}
+      onClick={() => filter.reveal(tile.id)}
+    >
+      {t("content.review")}
+    </button>
+  );
+}
+
+function Likes({ count }: { count: number }) {
+  return (
+    <span className="likes tabular" aria-label={t("browse.likes", { count: num(count) })}>
+      <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M10 17 3 10.2A4 4 0 0 1 10 5a4 4 0 0 1 7 5.2Z" fill="currentColor" />
+      </svg>
+      {num(count)}
+    </span>
+  );
+}
+
+function ByLine({ tile }: { tile: Tile }) {
+  return (
+    <p className="by-line">
+      <span>{t("browse.bySubmitter", { name: tile.submitter || "-" })}</span>
+      <Likes count={tile.likes} />
+    </p>
+  );
+}
+
+function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installed: boolean; filter: Filter; onOpen: (id: number) => void }) {
+  const tile = summaryTile(mod);
+  const blurred = isBlurred(filter, mod.id, mod.visibility);
+  return (
+    <article className={`card${blurred ? " is-blurred" : ""}`}>
+      <div className="thumb-wrap">
+        <Thumb src={mod.thumb_url} alt={mod.name} />
+        {blurred && <ReviewButton tile={tile} filter={filter} />}
+      </div>
+      {installed && <span className="badge badge-accent card-badge">{t("browse.installed")}</span>}
+      <h3>
+        <button type="button" className="card-open" onClick={() => onOpen(mod.id)}>
+          <span className="card-title">{mod.name}</span>
+        </button>
+      </h3>
+      <p className="card-sub">{t("browse.bySubmitter", { name: mod.submitter_name || "-" })}</p>
+      <p className="card-stats tabular">
+        <span>{t("browse.downloads", { count: num(mod.download_count) })}</span>
+        <span>{t("browse.likes", { count: num(mod.like_count) })}</span>
+      </p>
+    </article>
+  );
+}
+
+function SkeletonCard() {
+  return (
+    <div className="card is-skeleton" aria-hidden="true">
+      <div className="thumb" data-state="loading" />
+      <div className="sk-line" />
+      <div className="sk-line short" />
+    </div>
+  );
+}
+
+function Hero({ tile, desc, filter, onOpen }: TileProps & { desc: string | undefined }) {
+  const blurred = isBlurred(filter, tile.id, tile.visibility);
+  return (
+    <article className={`hero${blurred ? " is-blurred" : ""}`}>
+      <Thumb src={tile.image ?? tile.thumb} alt={tile.name} />
+      {blurred && <ReviewButton tile={tile} filter={filter} />}
+      <div className="hero-info">
+        <h3>
+          <button type="button" className="card-open" onClick={() => onOpen(tile.id)}>
+            <span className="card-title">{tile.name}</span>
+          </button>
+        </h3>
+        <ByLine tile={tile} />
+        {desc && <p className="hero-desc">{desc}</p>}
+      </div>
+    </article>
+  );
+}
+
+function MiniCard({ tile, filter, onOpen }: TileProps) {
+  const blurred = isBlurred(filter, tile.id, tile.visibility);
+  return (
+    <article className={`mini-card${blurred ? " is-blurred" : ""}`}>
+      <div className="thumb-wrap">
+        <Thumb src={tile.thumb ?? tile.image} alt={tile.name} />
+        {blurred && <ReviewButton tile={tile} filter={filter} />}
+      </div>
+      <h3>
+        <button type="button" className="card-open" onClick={() => onOpen(tile.id)}>
+          <span className="card-title">{tile.name}</span>
+        </button>
+      </h3>
+      <ByLine tile={tile} />
+    </article>
+  );
+}
+
+function Home({
+  scrollRef,
+  filter,
+  installedGbIds,
+  onOpen,
+  onBrowseAll,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  filter: Filter;
+  installedGbIds: Set<number>;
+  onOpen: (id: number) => void;
+  onBrowseAll: () => void;
+}) {
+  const [trending, setTrending] = useState<Tile[] | null>(null);
+  const [trendError, setTrendError] = useState<string | null>(null);
+  const [trendTry, setTrendTry] = useState(0);
+  const [descs, setDescs] = useState<Record<number, string>>({});
+  const [clicks, setClicks] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-
-    void gbList(
-      selectedCategoryId,
-      page,
-      sort,
-      searchApplied.length > 0 ? searchApplied : null,
-    )
-      .then((result) => {
-        if (!cancelled) {
-          setData(result);
+    setTrendError(null);
+    void (async () => {
+      try {
+        const subs = await gbTrending();
+        // TopSubs repeats mods across periods: "week" first, then the others in API order.
+        const ordered = [...subs.filter((s) => s.period === "week"), ...subs.filter((s) => s.period !== "week")];
+        const seen = new Set<number>();
+        const tiles: Tile[] = [];
+        for (const s of ordered) {
+          if (seen.has(s.id)) continue;
+          seen.add(s.id);
+          tiles.push({
+            id: s.id,
+            name: s.name,
+            submitter: s.submitter,
+            likes: s.like_count,
+            image: s.image_url,
+            thumb: s.thumb_url,
+            visibility: s.visibility,
+          });
         }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          onError(formatError(err));
+        // TopSubs alone rarely fills 2 heroes + 10 cards (SPEC 6): top up with featured mods.
+        if (tiles.length < 12) {
+          const featured = await gbListFeatured(1, 20).catch(() => null);
+          for (const m of featured?.records ?? []) {
+            if (seen.has(m.id)) continue;
+            seen.add(m.id);
+            tiles.push(summaryTile(m));
+          }
         }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-
+        if (!cancelled) setTrending(tiles);
+      } catch (err) {
+        if (!cancelled) setTrendError(formatError(err));
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, [selectedCategoryId, page, sort, searchApplied, onError]);
+  }, [trendTry]);
 
-  const selectedCategoryName =
-    selectedCategoryId === null
-      ? t("browse.allSkins")
-      : categories.find((c) => c.id === selectedCategoryId)?.name ?? t("browse.allSkins");
+  const visible = (trending ?? []).filter((x) => !isHidden(filter, x.visibility));
+  const heroes = visible.slice(0, 2);
+  const rail = visible.slice(2, 12);
+  const heroKey = heroes.map((h) => h.id).join(",");
 
-  const handleSelectCategory = (catId: number | null) => {
-    setSelectedCategoryId(catId);
-    setPage(1);
-  };
+  // Descriptions only come from the profile; fetch just the two heroes. Failure leaves them off.
+  const askedRef = useRef(new Set<number>());
+  useEffect(() => {
+    for (const id of heroKey ? heroKey.split(",").map(Number) : []) {
+      if (askedRef.current.has(id)) continue;
+      askedRef.current.add(id);
+      void gbProfile(id)
+        .then((p) => setDescs((prev) => ({ ...prev, [id]: sanitizeHtmlToText(p.description).replace(/\s+/g, " ").trim() })))
+        .catch(() => setDescs((prev) => ({ ...prev, [id]: "" })));
+    }
+  }, [heroKey]);
 
-  const handleSortChange = (nextSort: SortOption) => {
-    setSort(nextSort);
-    setPage(1);
-  };
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = searchDraft.trim();
-    setSearchApplied(trimmed);
-    setPage(1);
-  };
-
-  const canGoNext = data ? !data.is_completed && data.records.length > 0 : false;
-  const canGoPrev = page > 1;
+  const fetchLiked = useCallback(
+    (page: number, perPage: number) => gbList(null, page, "MostLiked", null, perPage),
+    [],
+  );
+  const { feed, loadNext, perPage } = useFeed("home", fetchLiked, () => batchSize(scrollRef.current), filter.mode === "hide");
+  const liked = feed.items.filter((m) => !isHidden(filter, m.visibility));
 
   return (
-    <div className="browse-grid">
-      {/* Left column: Categories */}
-      <aside className="browse-cats" aria-label={t("browse.categoriesHeader")}>
-        <div className="col-header">
-          <h2 className="tactical-heading col-title">{t("browse.categoriesHeader")}</h2>
-        </div>
-
-        <div className="cat-list" role="listbox" aria-label={t("browse.categoriesHeader")}>
-          <button
-            type="button"
-            role="option"
-            aria-selected={selectedCategoryId === null}
-            className={`char-row ${selectedCategoryId === null ? "is-selected" : ""}`}
-            onClick={() => handleSelectCategory(null)}
-          >
-            <span className="char-name">{t("browse.allSkins")}</span>
+    <div className="home">
+      <section className="trend-panel" aria-labelledby="h-trending">
+        <div className="home-head">
+          <h2 id="h-trending">{t("browse.trending")}</h2>
+          <button type="button" className="link-btn" onClick={onBrowseAll}>
+            {t("browse.viewAll")}
           </button>
+        </div>
+        {trendError ? (
+          <LoadError onRetry={() => setTrendTry((n) => n + 1)} />
+        ) : !trending ? (
+          <div className="heroes" aria-busy="true">
+            <div className="hero thumb" data-state="loading" />
+            <div className="hero thumb" data-state="loading" />
+          </div>
+        ) : (
+          <>
+            <div className="heroes">
+              {heroes.map((h) => (
+                <Hero key={h.id} tile={h} desc={descs[h.id]} filter={filter} onOpen={onOpen} />
+              ))}
+            </div>
+            {rail.length > 0 && <Rail tiles={rail} filter={filter} onOpen={onOpen} />}
+          </>
+        )}
+      </section>
 
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              role="option"
-              aria-selected={selectedCategoryId === cat.id}
-              className={`char-row ${selectedCategoryId === cat.id ? "is-selected" : ""}`}
-              onClick={() => handleSelectCategory(cat.id)}
-            >
-              <span className="cat-label">
-                {cat.icon_url && (
-                  <img src={cat.icon_url} alt="" className="cat-icon" loading="lazy" />
-                )}
-                <span className="char-name">{cat.name}</span>
-              </span>
-              {cat.item_count !== null && (
-                <span className="char-count tabular">{cat.item_count}</span>
-              )}
-            </button>
+      <section className="home-section" aria-labelledby="h-liked">
+        <div className="home-head">
+          <h2 id="h-liked">{t("browse.mostLiked")}</h2>
+        </div>
+        <div className="grid" aria-busy={feed.loading}>
+          {liked.map((m) => (
+            <ModCard key={m.id} mod={m} installed={installedGbIds.has(m.id)} filter={filter} onOpen={onOpen} />
           ))}
+          {feed.loading && Array.from({ length: perPage }, (_, i) => <SkeletonCard key={`sk${i}`} />)}
         </div>
-      </aside>
-
-      {/* Right area: Controls + Card grid */}
-      <section className="browse-main" aria-label={selectedCategoryName}>
-        <div className="browse-toolbar">
-          <div className="browse-heading-wrap">
-            <h2 className="tactical-heading col-title">{selectedCategoryName}</h2>
-            {data && (
-              <span className="count-pill tabular">
-                {t("browse.totalResults", { count: data.total_count })}
-              </span>
-            )}
-          </div>
-
-          <div className="browse-controls">
-            <form className="browse-search-form" onSubmit={handleSearchSubmit}>
-              <input
-                type="search"
-                className="tactical-input"
-                value={searchDraft}
-                onChange={(e) => setSearchDraft(e.target.value)}
-                placeholder={t("browse.searchPlaceholder")}
-                aria-label={t("browse.searchPlaceholder")}
-              />
-              <button type="submit" className="action-btn">
-                {t("browse.searchSubmit")}
-              </button>
-            </form>
-
-            <select
-              className="tactical-select"
-              value={sort}
-              onChange={(e) => handleSortChange(e.target.value as SortOption)}
-              aria-label="Sort mods"
+        {feed.error && <LoadError onRetry={loadNext} />}
+        <div className="more-row">
+          {clicks < MAX_LOAD_MORE && !feed.done ? (
+            <button
+              type="button"
+              className="btn btn-accent"
+              aria-disabled={feed.loading ? "true" : undefined}
+              onClick={() => {
+                if (feed.loading) return;
+                setClicks((n) => n + 1);
+                loadNext();
+              }}
             >
-              <option value="Recent">{t("browse.sortRecent")}</option>
-              <option value="Popular">{t("browse.sortPopular")}</option>
-              <option value="Updated">{t("browse.sortUpdated")}</option>
-            </select>
-
-            <div className="pagination-controls">
-              <button
-                type="button"
-                className="action-btn"
-                disabled={!canGoPrev || loading}
-                aria-disabled={!canGoPrev || loading ? "true" : undefined}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                {t("browse.prev")}
-              </button>
-              <span className="page-indicator tabular">
-                {t("browse.pageLabel", { page })}
-              </span>
-              <button
-                type="button"
-                className="action-btn"
-                disabled={!canGoNext || loading}
-                aria-disabled={!canGoNext || loading ? "true" : undefined}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                {t("browse.next")}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="browse-scroll">
-          {loading && !data ? (
-            <div className="empty-state">
-              <p className="empty-copy">{t("browse.loading")}</p>
-            </div>
-          ) : !data || data.records.length === 0 ? (
-            <div className="empty-state">
-              <p className="empty-copy">{t("browse.empty")}</p>
-            </div>
+              {t("browse.loadMore")}
+            </button>
           ) : (
-            <div className={`card-grid ${loading ? "is-loading" : ""}`}>
-              {data.records.map((item) => {
-                const isInstalled = installedGbIds.has(item.id);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="gb-card"
-                    onClick={() => onOpenProfile(item.id)}
-                  >
-                    <div className="gb-card-thumb-wrap">
-                      {item.thumb_url ? (
-                        <img
-                          src={item.thumb_url}
-                          alt={item.name}
-                          className="gb-card-thumb"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="gb-card-thumb-placeholder">
-                          <span className="tactical-heading">{t("library.noPreview")}</span>
-                        </div>
-                      )}
-                      {isInstalled && (
-                        <span className="badge badge-accent gb-installed-badge">
-                          {t("browse.installed")}
-                        </span>
-                      )}
-                    </div>
-                    <div className="gb-card-body">
-                      <div className="gb-card-title">{item.name}</div>
-                      <div className="gb-card-sub">
-                        {t("browse.bySubmitter", { name: item.submitter_name || "-" })}
-                      </div>
-                      <div className="gb-card-stats tabular">
-                        <span>{t("browse.downloads", { count: item.download_count })}</span>
-                        <span>{t("browse.likes", { count: item.like_count })}</span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            <button type="button" className="link-btn" onClick={onBrowseAll}>
+              {t("browse.browseAll")}
+            </button>
           )}
         </div>
       </section>
+    </div>
+  );
+}
+
+// Native scroll-snap rail; JS only drives arrows, keys and page dots. One step = one page of visible cards.
+function Rail({ tiles, filter, onOpen }: { tiles: Tile[]; filter: Filter; onOpen: (id: number) => void }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ index: 0, pages: 1, atEnd: false });
+
+  const metrics = useCallback(() => {
+    const el = trackRef.current;
+    if (!el) return null;
+    const kids = el.children as HTMLCollectionOf<HTMLElement>;
+    const step = kids.length > 1 ? kids[1].offsetLeft - kids[0].offsetLeft : el.clientWidth;
+    const perView = Math.max(1, Math.round(el.clientWidth / (step || 1)));
+    const pages = Math.max(1, Math.ceil(kids.length / perView));
+    const atEnd = el.scrollLeft >= el.scrollWidth - el.clientWidth - 2;
+    return { el, step, perView, pages, atEnd };
+  }, []);
+
+  const sync = useCallback(() => {
+    const m = metrics();
+    if (!m) return;
+    const index = m.atEnd ? m.pages - 1 : Math.round(m.el.scrollLeft / (m.step * m.perView));
+    setPos({ index, pages: m.pages, atEnd: m.atEnd });
+  }, [metrics]);
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sync, tiles.length]);
+
+  const go = (i: number) => {
+    const m = metrics();
+    if (!m) return;
+    const page = Math.max(0, Math.min(i, m.pages - 1));
+    m.el.scrollTo({ left: page * m.step * m.perView });
+  };
+
+  return (
+    <>
+      <div className="rail-wrap">
+        <div
+          ref={trackRef}
+          className="rail"
+          role="region"
+          tabIndex={0}
+          aria-label={t("browse.railLabel")}
+          onScroll={sync}
+          onKeyDown={(e) => {
+            const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+            if (!d) return;
+            e.preventDefault();
+            go(pos.index + d);
+          }}
+        >
+          {tiles.map((x) => (
+            <MiniCard key={x.id} tile={x} filter={filter} onOpen={onOpen} />
+          ))}
+        </div>
+        <button
+          type="button"
+          className="btn nav-arrow prev"
+          aria-label={t("browse.railPrev")}
+          aria-disabled={pos.index <= 0 ? "true" : undefined}
+          onClick={() => go(pos.index - 1)}
+        >
+          <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="m12.5 4-6 6 6 6" fill="none" stroke="currentColor" strokeWidth="2" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="btn nav-arrow next"
+          aria-label={t("browse.railNext")}
+          aria-disabled={pos.atEnd ? "true" : undefined}
+          onClick={() => go(pos.index + 1)}
+        >
+          <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="m7.5 4 6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" />
+          </svg>
+        </button>
+      </div>
+      {pos.pages > 1 && (
+        <div className="dots">
+          {Array.from({ length: pos.pages }, (_, p) => (
+            <button
+              key={p}
+              type="button"
+              className="dot"
+              aria-label={t("browse.pageLabel", { page: p + 1 })}
+              aria-current={p === pos.index ? "true" : undefined}
+              onClick={() => go(p)}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function LoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="empty-state" role="alert">
+      <p className="empty-copy">{t("browse.loadError")}</p>
+      <button type="button" className="btn" onClick={onRetry}>
+        {t("browse.retry")}
+      </button>
+    </div>
+  );
+}
+
+function Listing({
+  scrollRef,
+  title,
+  categoryId,
+  sort,
+  search,
+  searchDraft,
+  filter,
+  installedGbIds,
+  onOpen,
+  onSort,
+  onSearchDraft,
+  onSearchSubmit,
+  onClearSearch,
+  onShowAll,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  title: string;
+  categoryId: number | null;
+  sort: SortOption;
+  search: string;
+  searchDraft: string;
+  filter: Filter;
+  installedGbIds: Set<number>;
+  onOpen: (id: number) => void;
+  onSort: (s: SortOption) => void;
+  onSearchDraft: (s: string) => void;
+  onSearchSubmit: () => void;
+  onClearSearch: () => void;
+  onShowAll: () => void;
+}) {
+  const fetchPage = useCallback(
+    (page: number, perPage: number) => gbList(categoryId, page, sort, search || null, perPage),
+    [categoryId, sort, search],
+  );
+  const { feed, loadNext, perPage } = useFeed(
+    `${categoryId}|${sort}|${search}`,
+    fetchPage,
+    () => batchSize(scrollRef.current),
+    filter.mode === "hide",
+  );
+  const visible = feed.items.filter((m) => !isHidden(filter, m.visibility));
+
+  // Skeletons on a fresh list match the last card count seen, so a reload does not jump.
+  const lastCountRef = useRef(12);
+  if (visible.length > 0) lastCountRef.current = Math.min(50, Math.max(12, visible.length));
+  const skeletons = feed.items.length === 0 ? lastCountRef.current : perPage;
+
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const { loading, done, error } = feed;
+  // Re-created after every load so a sentinel still in view keeps loading.
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || loading || done || error) return;
+    const io = new IntersectionObserver((entries) => entries[0].isIntersecting && loadNext(), {
+      root: scrollRef.current,
+      rootMargin: "0px 0px 600px 0px",
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loading, done, error, loadNext, scrollRef, feed.items.length]);
+
+  const empty = done && !error && visible.length === 0;
+
+  return (
+    <div className="listing">
+      <div className="toolbar">
+        <h2>{title}</h2>
+        <span className="total tabular">{t("browse.showing", { count: num(visible.length) })}</span>
+        <form
+          className="mod-search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSearchSubmit();
+          }}
+        >
+          <input
+            className="field"
+            type="search"
+            value={searchDraft}
+            onChange={(e) => onSearchDraft(e.target.value)}
+            placeholder={t("browse.searchPlaceholder")}
+            aria-label={t("browse.searchPlaceholder")}
+          />
+        </form>
+        <select
+          className="tactical-select"
+          value={sort}
+          onChange={(e) => onSort(e.target.value as SortOption)}
+          aria-label={t("browse.sortLabel")}
+        >
+          <option value="Recent">{t("browse.sortRecent")}</option>
+          <option value="Popular">{t("browse.sortPopular")}</option>
+          <option value="Updated">{t("browse.sortUpdated")}</option>
+          <option value="MostLiked">{t("browse.mostLiked")}</option>
+        </select>
+      </div>
+
+      {empty ? (
+        <div className="empty-state">
+          {search ? (
+            <>
+              <p className="empty-copy">{t("browse.emptySearch", { term: search })}</p>
+              <button type="button" className="btn" onClick={onClearSearch}>
+                {t("browse.clearSearch")}
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="empty-copy">{t("browse.emptyCategory")}</p>
+              <button type="button" className="btn" onClick={onShowAll}>
+                {t("browse.showAll")}
+              </button>
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="grid" aria-busy={loading}>
+          {visible.map((m) => (
+            <ModCard key={m.id} mod={m} installed={installedGbIds.has(m.id)} filter={filter} onOpen={onOpen} />
+          ))}
+          {loading && Array.from({ length: skeletons }, (_, i) => <SkeletonCard key={`sk${i}`} />)}
+        </div>
+      )}
+      {error && <LoadError onRetry={loadNext} />}
+      <div className="sentinel" ref={sentinelRef} />
+      {done && !empty && <p className="list-end">{t("browse.noMore")}</p>}
     </div>
   );
 }

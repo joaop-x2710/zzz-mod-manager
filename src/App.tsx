@@ -556,6 +556,7 @@ export function App() {
           <BrowseView
             categories={categories}
             installedGbIds={installedGbIds}
+            contentMode={contentMode}
             onOpenProfile={handleOpenProfile}
             onError={reportError}
           />

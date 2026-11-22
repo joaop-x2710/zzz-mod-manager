@@ -142,7 +142,7 @@ input:hover, select:hover { border-color: var(--line-strong); }
   border-color: var(--accent);
   color: var(--accent-fg);
 }
-.btn-accent:hover,
+.btn-accent:hover:not(:disabled):not([aria-disabled="true"]),
 .btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
