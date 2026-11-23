@@ -942,6 +942,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn default_mode_skips_mirrors_after_non_recoverable_error() {
+        let data = pattern(3000);
+        let (port, _) = mock(vec![("/a", Route::status(403)), ("/m", Route::ok(data.clone()))]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let m = DownloadManager::with_config(fast_cfg());
+        let id = m.enqueue(job(dir.path(), &data, vec![url(port, "/a")], vec![url(port, "/m")], Mode::Default));
+        assert!(matches!(m.wait_job(id).await, Err(DownloadError::Http(403))));
+    }
+
+    #[tokio::test]
+    async fn automatic_mode_uses_standard_when_no_mirror_answers() {
+        let data = pattern(3000);
+        let (port, _) = mock(vec![("/m", Route::status(503)), ("/a", Route::ok(data.clone()))]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let m = DownloadManager::with_config(fast_cfg());
+        let id = m.enqueue(job(dir.path(), &data, vec![url(port, "/a")], vec![url(port, "/m")], Mode::Automatic));
+        assert_eq!(std::fs::read(m.wait_job(id).await.unwrap()).unwrap(), data);
+    }
+
+    #[tokio::test]
     async fn resumes_after_connection_drop_with_strong_etag() {
         let data = pattern(200_000);
         let mut r = Route::ok(data.clone());
