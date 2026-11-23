@@ -122,23 +122,31 @@ function useRatings(off: Set<string>, mode: ContentMode, onLabels: (labels: Reco
 function useDownloads() {
   const [downloads, setDownloads] = useState<Map<number, number | null>>(() => new Map());
   const askedRef = useRef(new Set<number>());
+  const queueRef = useRef<number[]>([]);
 
+  // Calls in the same tick (Trending + Most liked effects of one commit) share one request.
   const wantDownloads = useCallback((ids: number[]) => {
-    const todo = [...new Set(ids)].filter((id) => !askedRef.current.has(id));
-    for (let i = 0; i < todo.length; i += 50) {
-      const chunk = todo.slice(i, i + 50);
-      for (const id of chunk) askedRef.current.add(id);
-      void gbDownloadCounts(chunk)
-        .catch(() => [])
-        .then((res) => {
-          const got = new Map(res.map((r) => [r.id, r.download_count]));
-          setDownloads((prev) => {
-            const next = new Map(prev);
-            for (const id of chunk) next.set(id, got.get(id) ?? null);
-            return next;
+    const fresh = [...new Set(ids)].filter((id) => !askedRef.current.has(id));
+    if (fresh.length === 0) return;
+    for (const id of fresh) askedRef.current.add(id);
+    if (queueRef.current.push(...fresh) > fresh.length) return;
+    queueMicrotask(() => {
+      const todo = queueRef.current;
+      queueRef.current = [];
+      for (let i = 0; i < todo.length; i += 50) {
+        const chunk = todo.slice(i, i + 50);
+        void gbDownloadCounts(chunk)
+          .catch(() => [])
+          .then((res) => {
+            const got = new Map(res.map((r) => [r.id, r.download_count]));
+            setDownloads((prev) => {
+              const next = new Map(prev);
+              for (const id of chunk) next.set(id, got.get(id) ?? null);
+              return next;
+            });
           });
-        });
-    }
+      }
+    });
   }, []);
 
   return { downloads, wantDownloads };
@@ -534,10 +542,22 @@ function Likes({ count }: { count: number }) {
   );
 }
 
-function ByLine({ tile }: { tile: Tile }) {
+// Pending = skeleton, failed = nothing.
+function Downloads({ id, filter }: { id: number; filter: Filter }) {
+  const dl = filter.downloads.get(id);
+  if (dl === null) return null;
+  return dl === undefined ? (
+    <span className="sk-stat" role="img" aria-label={t("browse.downloadsLoading")} />
+  ) : (
+    <span>{t("browse.downloads", { count: num(dl) })}</span>
+  );
+}
+
+function ByLine({ tile, filter }: { tile: Tile; filter: Filter }) {
   return (
     <p className="by-line">
       <span>{t("browse.bySubmitter", { name: tile.submitter || "-" })}</span>
+      <Downloads id={tile.id} filter={filter} />
       <Likes count={tile.likes} />
     </p>
   );
@@ -546,7 +566,6 @@ function ByLine({ tile }: { tile: Tile }) {
 function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installed: boolean; filter: Filter; onOpen: (id: number) => void }) {
   const tile = summaryTile(mod);
   const blurred = isBlurred(filter, mod.id, mod.visibility);
-  const dl = filter.downloads.get(mod.id);
   return (
     <article className={`card${blurred ? " is-blurred" : ""}`}>
       <div className="thumb-wrap">
@@ -561,13 +580,7 @@ function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installe
       </h3>
       <p className="card-sub">{t("browse.bySubmitter", { name: mod.submitter_name || "-" })}</p>
       <p className="card-stats tabular">
-        {dl !== null && (
-          dl === undefined ? (
-            <span className="sk-stat" role="img" aria-label={t("browse.downloadsLoading")} />
-          ) : (
-            <span>{t("browse.downloads", { count: num(dl) })}</span>
-          )
-        )}
+        <Downloads id={mod.id} filter={filter} />
         <span>{t("browse.likes", { count: num(mod.like_count) })}</span>
       </p>
     </article>
@@ -596,7 +609,7 @@ function Hero({ tile, desc, filter, onOpen }: TileProps & { desc: string | undef
             <span className="card-title">{tile.name}</span>
           </button>
         </h3>
-        <ByLine tile={tile} />
+        <ByLine tile={tile} filter={filter} />
         {desc && <p className="hero-desc">{desc}</p>}
       </div>
     </article>
@@ -616,7 +629,7 @@ function MiniCard({ tile, filter, onOpen }: TileProps) {
           <span className="card-title">{tile.name}</span>
         </button>
       </h3>
-      <ByLine tile={tile} />
+      <ByLine tile={tile} filter={filter} />
     </article>
   );
 }
@@ -710,6 +723,14 @@ function Home({
   );
   const { feed, loadNext, perPage } = useFeed("home", fetchLiked, () => batchSize(scrollRef.current), filter);
   const liked = feed.items.filter((m) => !isHidden(filter, m.id, m.visibility));
+  // Trending tiles (TopSubs carry no count) follow the feed's rule; waiting on feed.loading lets both share one request.
+  const shownKey = [...heroes, ...rail]
+    .filter((x) => !(filter.mode === "hide" && filter.waiting(x.id)))
+    .map((x) => x.id)
+    .join(",");
+  useEffect(() => {
+    if (!feed.loading && shownKey) filter.wantDownloads(shownKey.split(",").map(Number));
+  }, [shownKey, feed.loading, filter.wantDownloads]);
 
   return (
     <div className="home">
