@@ -18,7 +18,24 @@ pub struct ConflictReport {
     pub hashes: Vec<String>,
 }
 
-type FileCacheKey = (PathBuf, u128, u64);
+pub(super) type FileCacheKey = (PathBuf, u128, u64);
+
+pub(super) fn file_cache_key(path: &Path) -> Result<FileCacheKey, IniError> {
+    let meta = fs::metadata(path).map_err(|source| IniError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let modified_nanos = meta
+        .modified()
+        .map_err(|source| IniError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    Ok((path.to_path_buf(), modified_nanos, meta.len()))
+}
 
 /// Caches parsed `.ini` hashes keyed by `(PathBuf, modified_nanos, file_size)`
 /// so unchanged `.ini` files are not re-parsed across scans.
@@ -33,22 +50,7 @@ impl ConflictIndex {
     }
 
     fn file_hashes_cached(&mut self, path: &Path) -> Result<HashSet<String>, IniError> {
-        let meta = fs::metadata(path).map_err(|source| IniError::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let file_size = meta.len();
-        let modified_nanos = meta
-            .modified()
-            .map_err(|source| IniError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-
-        let key = (path.to_path_buf(), modified_nanos, file_size);
+        let key = file_cache_key(path)?;
         if let Some(cached) = self.cache.get(&key) {
             return Ok(cached.clone());
         }

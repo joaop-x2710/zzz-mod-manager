@@ -6,6 +6,7 @@
 // (`mod_manager.py` / `IniValidator.should_exclude`).
 
 pub mod conflicts;
+pub mod overlaps;
 
 use std::collections::HashSet;
 use std::fs;

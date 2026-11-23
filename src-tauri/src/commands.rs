@@ -18,6 +18,7 @@ use crate::gamebanana::{
     DownloadCountEntry, ModProfile, ModSummary, ModUpdate, Page, RatingsEntry, RootCategory, Sort, TopSub,
 };
 use crate::ini::conflicts::{ConflictIndex, ConflictReport};
+use crate::ini::overlaps::{self, LAST_LOADED_WINS, OverlapGroup, OverlapIndex};
 use crate::library::{self, ModEntry, ZmmMeta};
 use crate::updates;
 
@@ -190,6 +191,7 @@ pub struct AppState {
     pub gb: Arc<GameBananaClient>,
     pub downloader: DownloadManager,
     pub conflicts: Arc<Mutex<ConflictIndex>>,
+    pub overlaps: Arc<Mutex<OverlapIndex>>,
     pub remote_dates: Arc<Mutex<HashMap<u64, ItemDate>>>,
     pub app_data_dir: PathBuf,
 }
@@ -204,6 +206,7 @@ impl AppState {
             gb: Arc::new(gb),
             downloader: DownloadManager::new(),
             conflicts: Arc::new(Mutex::new(ConflictIndex::new())),
+            overlaps: Arc::new(Mutex::new(OverlapIndex::new())),
             remote_dates: Arc::new(Mutex::new(HashMap::new())),
             app_data_dir,
         })
@@ -1269,6 +1272,55 @@ pub async fn library_sync_shaderfixes(
     })
     .await
     .map_err(|e| format!("shaderfixes task failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_overlaps(state: State<'_, AppState>) -> Result<Vec<OverlapGroup>, String> {
+    let Ok(mods_dir) = resolve_mods_dir(&state) else {
+        return Ok(Vec::new());
+    };
+    let index = Arc::clone(&state.overlaps);
+    let app_data_dir = state.app_data_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let active = overlaps::active_mods(&mods_dir)?;
+        let mut index = index
+            .lock()
+            .map_err(|_| "overlaps lock poisoned".to_string())?;
+        Ok(index.groups(&active, LAST_LOADED_WINS, &overlaps::load_ok_keys(&app_data_dir)))
+    })
+    .await
+    .map_err(|e| format!("get_overlaps task failed: {e}"))?
+}
+
+/// Returns old id -> new id for every renamed mod.
+#[tauri::command]
+pub async fn load_first(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    mod_id: String,
+    group_mod_ids: Vec<String>,
+) -> Result<HashMap<String, String>, String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    let sync_dir = mods_dir.clone();
+    let index = Arc::clone(&state.overlaps);
+    let renamed = tokio::task::spawn_blocking(move || {
+        let mut index = index
+            .lock()
+            .map_err(|_| "overlaps lock poisoned".to_string())?;
+        overlaps::load_first(&mods_dir, &mut index, &mod_id, &group_mod_ids, LAST_LOADED_WINS)
+    })
+    .await
+    .map_err(|e| format!("load_first task failed: {e}"))??;
+    if !renamed.is_empty() {
+        spawn_shaderfixes_sync(app.clone(), sync_dir);
+        let _ = app.emit("library://changed", ());
+    }
+    Ok(renamed)
+}
+
+#[tauri::command]
+pub fn set_overlap_ok(state: State<'_, AppState>, key: String, ok: bool) -> Result<(), String> {
+    overlaps::set_ok(&state.app_data_dir, &key, ok)
 }
 
 #[tauri::command]

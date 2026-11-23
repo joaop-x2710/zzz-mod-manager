@@ -8,6 +8,7 @@ import type {
   ModProfile,
   ModSummary,
   ModUpdate,
+  OverlapGroup,
   Page,
   RatingsEntry,
   RootCategory,
@@ -168,6 +169,19 @@ export interface ShaderFixesReport {
 
 export function syncShaderFixes(): Promise<ShaderFixesReport> {
   return invoke<ShaderFixesReport>("library_sync_shaderfixes");
+}
+
+export function getOverlaps(): Promise<OverlapGroup[]> {
+  return invoke<OverlapGroup[]>("get_overlaps");
+}
+
+/** Resolves to old id -> new id for every renamed mod. */
+export function loadFirst(modId: string, groupModIds: string[]): Promise<Record<string, string>> {
+  return invoke<Record<string, string>>("load_first", { modId, groupModIds });
+}
+
+export function setOverlapOk(key: string, ok: boolean): Promise<void> {
+  return invoke<void>("set_overlap_ok", { key, ok });
 }
 
 export function openModFolder(id: string | null): Promise<void> {

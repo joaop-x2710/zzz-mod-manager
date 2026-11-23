@@ -65,6 +65,32 @@ export interface LibraryModDto {
   conflicts: ConflictReport[];
 }
 
+export interface OverlapMod {
+  id: string;
+  rank: number;
+  wins: boolean;
+}
+
+export interface HashUse {
+  sections: string[];
+  files: string[];
+}
+
+export interface OverlapEntry {
+  hash: string;
+  /** Same order as OverlapGroup.mods */
+  uses: HashUse[];
+}
+
+export interface OverlapGroup {
+  key: string;
+  ok: boolean;
+  /** Current load order */
+  mods: OverlapMod[];
+  entries: OverlapEntry[];
+  count: number;
+}
+
 export type ToggleOutcome =
   | {
       kind: "toggled";

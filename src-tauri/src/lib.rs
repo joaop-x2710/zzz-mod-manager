@@ -60,6 +60,9 @@ pub fn run() {
             commands::update_mod,
             commands::delete_mod,
             commands::library_sync_shaderfixes,
+            commands::get_overlaps,
+            commands::load_first,
+            commands::set_overlap_ok,
             commands::open_mod_folder,
             commands::check_updates_now,
         ])

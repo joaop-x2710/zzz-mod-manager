@@ -138,6 +138,18 @@ pub(crate) fn strip_disabled_prefix(folder_name: &str) -> &str {
     folder_name
 }
 
+/// Strips the app's load-order marker `[Pnn] ` (any digit count) when followed by a name.
+pub(crate) fn strip_priority_prefix(folder_name: &str) -> &str {
+    let Some(rest) = folder_name.strip_prefix("[P") else {
+        return folder_name;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    match rest[digits..].strip_prefix("] ") {
+        Some(name) if digits > 0 && !name.is_empty() => name,
+        _ => folder_name,
+    }
+}
+
 /// Reads `.zmm.json` from `mod_dir`.
 /// Returns `(None, false)` when missing, `(Some(meta), false)` when valid,
 /// and `(None, true)` when the file exists but cannot be read or parsed.
@@ -344,7 +356,7 @@ pub(crate) fn build_mod_entry(mod_dir: &Path, id: String, group: Option<String>)
         .unwrap_or("")
         .to_string();
     let enabled = is_enabled_folder_name(&folder_name);
-    let display_name = strip_disabled_prefix(&folder_name).to_string();
+    let display_name = strip_priority_prefix(strip_disabled_prefix(&folder_name)).to_string();
     let (meta, meta_corrupt) = read_meta(mod_dir);
     let preview_path = discover_preview(mod_dir, meta.as_ref());
     let preview_paths = discover_preview_paths(mod_dir, preview_path.as_ref());
@@ -558,6 +570,25 @@ mod tests {
         assert!(enabled_foo.enabled);
         assert_eq!(enabled_foo.folder_name, "Foo");
         assert!(mods_dir.join("Foo").is_dir());
+    }
+
+    #[test]
+    fn toggle_keeps_priority_marker_and_hides_it_in_display_name() {
+        let tmp = TempDir::new().expect("temp dir");
+        let mods_dir = tmp.path();
+        fs::create_dir_all(mods_dir.join("[P02] Ellen")).expect("create mod dir");
+
+        let disabled = toggle(mods_dir, "[P02] Ellen", false).expect("disable");
+        assert_eq!(disabled.id, "DISABLED_[P02] Ellen");
+        assert_eq!(disabled.display_name, "Ellen");
+        let enabled = toggle(mods_dir, "DISABLED_[P02] Ellen", true).expect("enable");
+        assert_eq!(enabled.id, "[P02] Ellen");
+        assert_eq!(enabled.display_name, "Ellen");
+
+        assert_eq!(strip_priority_prefix("[P123] X"), "X");
+        assert_eq!(strip_priority_prefix("[P] X"), "[P] X");
+        assert_eq!(strip_priority_prefix("[P01] "), "[P01] ");
+        assert_eq!(strip_priority_prefix("[P01]X"), "[P01]X");
     }
 
     #[test]

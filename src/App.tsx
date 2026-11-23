@@ -11,13 +11,16 @@ import {
   downloadMod,
   gbCharacters,
   gbProfile,
+  getOverlaps,
   getSettings,
   importPaths,
   listLibrary,
+  loadFirst,
   openModFolder,
   setConflictPolicy,
   setDownloadMode,
   setModsDir,
+  setOverlapOk,
   syncShaderFixes,
   toggleMod,
   updateMod,
@@ -30,6 +33,7 @@ import type {
   DownloadProgress,
   LibraryModDto,
   ModProfile,
+  OverlapGroup,
   SettingsDto,
 } from "./types/ipc";
 import { formatError, isDownloadActive } from "./utils/format";
@@ -45,6 +49,13 @@ import {
 } from "./contentMode";
 import { HeaderBar, type AppTab } from "./components/HeaderBar";
 import { LibraryView } from "./components/LibraryView";
+import {
+  LIB_PANEL_ID,
+  LibraryTabs,
+  OverlapsView,
+  libTabId,
+  type LibraryPane,
+} from "./components/OverlapsView";
 import { BrowseView } from "./components/BrowseView";
 import { ProfileModal } from "./components/ProfileModal";
 import { ConflictModal, type PendingConflictState } from "./components/ConflictModal";
@@ -77,6 +88,9 @@ export function App() {
   const [libraryLoading, setLibraryLoading] = useState(true);
   const [selectedModId, setSelectedModId] = useState<string | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [libraryPane, setLibraryPane] = useState<LibraryPane>("mods");
+  const [overlaps, setOverlaps] = useState<OverlapGroup[]>([]);
+  const [loadFirstBusyId, setLoadFirstBusyId] = useState<string | null>(null);
 
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [busyToggleIds, setBusyToggleIds] = useState<Set<string>>(new Set());
@@ -125,6 +139,7 @@ export function App() {
   }, []);
 
   const refreshLibrary = useCallback(async () => {
+    const overlapsDone = getOverlaps().then(setOverlaps, (err) => reportError(formatError(err)));
     try {
       const list = await listLibrary();
       setMods(list);
@@ -137,6 +152,7 @@ export function App() {
     } finally {
       setLibraryLoading(false);
     }
+    await overlapsDone;
   }, [reportError]);
 
   const refreshSettings = useCallback(async () => {
@@ -280,6 +296,8 @@ export function App() {
     [mods],
   );
 
+  const overlapCount = useMemo(() => overlaps.filter((g) => !g.ok).length, [overlaps]);
+
   const corruptMetaCount = useMemo(
     () => mods.filter((m) => m.meta_corrupt).length,
     [mods],
@@ -411,6 +429,31 @@ export function App() {
       reportError(formatError(err));
     } finally {
       setResolvingConflict(false);
+    }
+  };
+
+  const handleLoadFirst = async (modId: string, groupModIds: string[]) => {
+    // Captured before the call: the library://changed refresh may reset the selection first
+    const selectedBefore = selectedModId;
+    setLoadFirstBusyId(modId);
+    try {
+      const renamed = await loadFirst(modId, groupModIds);
+      const next = selectedBefore ? renamed[selectedBefore] : undefined;
+      if (next) setSelectedModId(next);
+      await refreshLibrary();
+    } catch (err) {
+      reportError(formatError(err));
+    } finally {
+      setLoadFirstBusyId(null);
+    }
+  };
+
+  const handleSetOverlapOk = async (key: string, ok: boolean) => {
+    try {
+      await setOverlapOk(key, ok);
+      setOverlaps((prev) => prev.map((g) => (g.key === key ? { ...g, ok } : g)));
+    } catch (err) {
+      reportError(formatError(err));
     }
   };
 
@@ -618,29 +661,44 @@ export function App() {
 
       <main className="app-main">
         {activeTab === "library" && (
-          <LibraryView
-            mods={mods}
-            loading={libraryLoading}
-            modsDirExists={settings.mods_dir_exists}
-            selectedModId={selectedModId}
-            onSelectMod={setSelectedModId}
-            onToggleMod={handleToggleMod}
-            onAssignCharacter={handleAssignCharacter}
-            onUpdateMod={handleUpdateMod}
-            onOpenModFolder={(id) => handleOpenModsFolder(id)}
-            onDeleteMod={(mod) => {
-              setDeleteError(null);
-              setDeleteTarget(mod);
-            }}
-            onReinstallMod={setReinstallTarget}
-            onImportArchives={handleImportArchives}
-            onImportFolders={handleImportFolders}
-            onGoBrowse={() => setActiveTab("browse")}
-            onGoSettings={() => setActiveTab("settings")}
-            busyToggleIds={busyToggleIds}
-            busyUpdateIds={busyUpdateIds}
-            knownCharacterCategories={knownCharacterCategories}
-          />
+          <LibraryTabs pane={libraryPane} onSelect={setLibraryPane} overlapCount={overlapCount} />
+        )}
+        {activeTab === "library" && (
+          <div className="lib-panel" id={LIB_PANEL_ID} role="tabpanel" aria-labelledby={libTabId(libraryPane)}>
+            {libraryPane === "overlaps" ? (
+              <OverlapsView
+                groups={overlaps}
+                mods={mods}
+                busyModId={loadFirstBusyId}
+                onLoadFirst={handleLoadFirst}
+                onSetOk={handleSetOverlapOk}
+              />
+            ) : (
+              <LibraryView
+                mods={mods}
+                loading={libraryLoading}
+                modsDirExists={settings.mods_dir_exists}
+                selectedModId={selectedModId}
+                onSelectMod={setSelectedModId}
+                onToggleMod={handleToggleMod}
+                onAssignCharacter={handleAssignCharacter}
+                onUpdateMod={handleUpdateMod}
+                onOpenModFolder={(id) => handleOpenModsFolder(id)}
+                onDeleteMod={(mod) => {
+                  setDeleteError(null);
+                  setDeleteTarget(mod);
+                }}
+                onReinstallMod={setReinstallTarget}
+                onImportArchives={handleImportArchives}
+                onImportFolders={handleImportFolders}
+                onGoBrowse={() => setActiveTab("browse")}
+                onGoSettings={() => setActiveTab("settings")}
+                busyToggleIds={busyToggleIds}
+                busyUpdateIds={busyUpdateIds}
+                knownCharacterCategories={knownCharacterCategories}
+              />
+            )}
+          </div>
         )}
 
         {activeTab === "browse" && (
