@@ -124,7 +124,8 @@ impl DownloadError {
     /// Whether trying another source makes sense.
     pub fn is_recoverable(&self) -> bool {
         match self {
-            DownloadError::Http(s) => *s >= 500 || *s == 429,
+            // 403 is often a Cloudflare block on the standard link while the mirror still answers
+            DownloadError::Http(s) => *s >= 500 || *s == 429 || *s == 403,
             DownloadError::Cancelled | DownloadError::NoSources | DownloadError::UnknownJob => false,
             _ => true,
         }
@@ -944,11 +945,21 @@ mod tests {
     #[tokio::test]
     async fn default_mode_skips_mirrors_after_non_recoverable_error() {
         let data = pattern(3000);
+        let (port, _) = mock(vec![("/a", Route::status(404)), ("/m", Route::ok(data.clone()))]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let m = DownloadManager::with_config(fast_cfg());
+        let id = m.enqueue(job(dir.path(), &data, vec![url(port, "/a")], vec![url(port, "/m")], Mode::Default));
+        assert!(matches!(m.wait_job(id).await, Err(DownloadError::Http(404))));
+    }
+
+    #[tokio::test]
+    async fn default_mode_falls_back_to_mirror_on_403() {
+        let data = pattern(3000);
         let (port, _) = mock(vec![("/a", Route::status(403)), ("/m", Route::ok(data.clone()))]).await;
         let dir = tempfile::tempdir().unwrap();
         let m = DownloadManager::with_config(fast_cfg());
         let id = m.enqueue(job(dir.path(), &data, vec![url(port, "/a")], vec![url(port, "/m")], Mode::Default));
-        assert!(matches!(m.wait_job(id).await, Err(DownloadError::Http(403))));
+        assert_eq!(std::fs::read(m.wait_job(id).await.unwrap()).unwrap(), data);
     }
 
     #[tokio::test]

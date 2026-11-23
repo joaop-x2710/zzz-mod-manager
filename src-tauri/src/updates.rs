@@ -102,7 +102,8 @@ pub fn check_mod_update(meta: &ZmmMeta, item: &ItemDate) -> Option<GbRemoteFile>
 
 /// Refreshes `remote_dates` in `AppState` for all installed mods with a `gb_id`
 /// and returns the sorted list of `ModEntry.id`s that have available updates.
-pub async fn refresh_updates_for_state(state: &AppState) -> Result<Vec<String>, String> {
+/// `force` drops the cached dates first, so a manual check sees an update published minutes ago.
+pub async fn refresh_updates_for_state(state: &AppState, force: bool) -> Result<Vec<String>, String> {
     let mods_dir = {
         let store = state
             .settings
@@ -132,6 +133,12 @@ pub async fn refresh_updates_for_state(state: &AppState) -> Result<Vec<String>, 
 
     if gb_ids.is_empty() {
         return Ok(Vec::new());
+    }
+
+    if force {
+        for id in &gb_ids {
+            let _ = state.gb.invalidate_mdate_cache(*id);
+        }
     }
 
     let items = state
@@ -183,7 +190,7 @@ pub fn spawn_update_checker(app: tauri::AppHandle) {
         loop {
             interval.tick().await;
             let state = app.state::<AppState>();
-            if let Ok(current) = refresh_updates_for_state(&state).await
+            if let Ok(current) = refresh_updates_for_state(&state, false).await
                 && current != prev_updates
             {
                 prev_updates = current.clone();

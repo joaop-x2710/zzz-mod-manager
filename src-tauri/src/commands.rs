@@ -1199,7 +1199,7 @@ pub async fn update_mod(
         cache.insert(gb_id, item_date);
     }
 
-    let updated_ids = updates::refresh_updates_for_state(&state)
+    let updated_ids = updates::refresh_updates_for_state(&state, false)
         .await
         .unwrap_or_default();
     let _ = app.emit("library://changed", ());
@@ -1309,7 +1309,7 @@ pub async fn open_mod_folder(
 
 #[tauri::command]
 pub async fn check_updates_now(state: State<'_, AppState>) -> Result<Vec<String>, String> {
-    updates::refresh_updates_for_state(&state).await
+    updates::refresh_updates_for_state(&state, true).await
 }
 
 #[cfg(test)]
