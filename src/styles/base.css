@@ -23,6 +23,7 @@ body {
 h1, h2, h3, h4, p, ul, dl, dd, fieldset { margin: 0; padding: 0; }
 fieldset { border: 0; min-width: 0; }
 ul { list-style: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Headings and tabs are the only places that use uppercase */
 h1, h2, h3, h4,
@@ -42,6 +43,8 @@ h1, h2, h3, h4,
   font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
+/* Data: version, hash, size, bytes, file names, frame counters */
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: .92em; }
 
 button, input, select, textarea {
   font: inherit;
@@ -58,7 +61,7 @@ button {
   transition-timing-function: var(--ease-out);
 }
 
-button:hover:not(:disabled):not([aria-disabled="true"]) {
+button:where(:hover:not(:disabled):not([aria-disabled="true"])) {
   border-color: var(--line-strong);
   background: var(--panel-hover);
 }
@@ -82,6 +85,9 @@ input:hover, select:hover { border-color: var(--line-strong); }
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* Modal opens with focus on Cancel; hide the ring until a key is pressed (data-kbd set in main.tsx) */
+html:not([data-kbd]) .modal-backdrop :focus-visible { outline: none; }
+html:not([data-kbd]) .modal-backdrop .cta:focus-visible::after { opacity: 0; }
 
 ::-webkit-scrollbar { width: .5rem; height: .5rem; }
 ::-webkit-scrollbar-track { background: var(--bg); border-left: 1px solid var(--line); }
@@ -106,7 +112,7 @@ input:hover, select:hover { border-color: var(--line-strong); }
   flex-direction: column;
 }
 
-/* Buttons: sentence case, display font */
+/* Secondary button: square, line-strong border, layer-1 fill. .action-btn and .btn-primary stay until the lots swap the JSX. */
 .btn, .action-btn, .btn-primary, .mini-btn {
   display: inline-flex;
   align-items: center;
@@ -114,15 +120,15 @@ input:hover, select:hover { border-color: var(--line-strong); }
   gap: var(--space-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
-  background: var(--panel);
+  background: var(--layer-1);
   color: var(--fg);
-  font-family: var(--font-display);
-  font-weight: 700;
+  font-family: var(--font-sans);
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
   transition-property: background-color, border-color, color, transform;
-  transition-duration: var(--dur-fast);
-  transition-timing-function: var(--ease-out);
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-ui);
 }
 .btn, .action-btn, .btn-primary {
   min-height: var(--control-md);
@@ -131,8 +137,7 @@ input:hover, select:hover { border-color: var(--line-strong); }
 }
 .btn:hover, .action-btn:hover:not(:disabled):not([aria-disabled="true"]),
 .mini-btn:hover:not(:disabled):not([aria-disabled="true"]) {
-  background: var(--panel-hover);
-  border-color: var(--muted);
+  background: var(--layer-3);
 }
 .btn:active, .action-btn:active, .btn-primary:active, .mini-btn:active { transform: scale(.97); }
 .btn-sm { min-height: var(--control-sm); padding-inline: var(--space-3); }
@@ -156,8 +161,11 @@ input:hover, select:hover { border-color: var(--line-strong); }
   color: var(--accent-fg);
 }
 
-.btn-danger { color: var(--warn); }
-.btn-danger:hover { border-color: var(--warn); }
+/* Destructive: warn text and border */
+.btn-danger, .mini-btn.is-danger { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.btn-danger:hover:not(:disabled), .mini-btn.is-danger:hover:not(:disabled) { background: var(--warn-soft); border-color: var(--warn); }
+.btn-ghost, .mini-btn.is-ghost { background: transparent; border-color: transparent; }
+.btn-ghost:hover:not(:disabled), .mini-btn.is-ghost:hover:not(:disabled) { background: var(--layer-3); }
 
 .mini-btn {
   position: relative;
@@ -170,6 +178,116 @@ input:hover, select:hover { border-color: var(--line-strong); }
   position: absolute;
   inset: calc(-1 * var(--hit-slop));
 }
+
+/* ---------- CTA (Import mods, Download, Swap mods / Replace) ----------
+   Bevel on the bottom-right corner only. Outline and focus ring are evenodd rings
+   clipped to the same bevel, because border and outline do not follow clip-path. */
+.cta {
+  --c: var(--accent);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-md);
+  padding-inline: var(--space-4) calc(var(--space-4) + var(--cut) / 2);
+  border: 0;
+  border-radius: 0;
+  background: var(--accent-soft);
+  color: var(--c);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
+  transition-property: background-color, color, transform;
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-ui);
+}
+.cta::before, .cta::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  clip-path: polygon(evenodd,
+    0 0, 100% 0, 100% calc(100% - var(--k)), calc(100% - var(--k)) 100%, 0 100%, 0 0,
+    var(--b) var(--b), calc(100% - var(--b)) var(--b), calc(100% - var(--b)) calc(100% - var(--k) - var(--b) * .414),
+    calc(100% - var(--k) - var(--b) * .414) calc(100% - var(--b)), var(--b) calc(100% - var(--b)), var(--b) var(--b));
+}
+.cta::before { inset: 0; --k: var(--cut); --b: 1.5px; background: var(--c); }
+/* Focus ring: 2px, 3px inside the outline. Its bevel shrinks by inset * (2 - sqrt 2) to stay parallel. */
+.cta::after { inset: 3px; --k: calc(var(--cut) - 1.76px); --b: 2px; background: var(--fg-strong); opacity: 0; }
+.cta:focus-visible { outline: none; }
+.cta:focus-visible::after { opacity: 1; }
+.cta:hover:not(:disabled) { background: var(--c); color: var(--accent-fg); }
+.cta:hover:not(:disabled):focus-visible::after { background: var(--accent-fg); }
+.cta:active:not(:disabled) { transform: scale(.98); }
+.cta:disabled { --c: var(--line-strong); background: transparent; color: var(--muted); cursor: not-allowed; }
+
+/* ---------- Tag: straight badge, color at 12% ---------- */
+.tag, .badge {
+  --c: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.625rem;
+  padding-inline: var(--space-2) var(--space-3);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  /* Ring as box-shadow so the badge keeps its size */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 75%, white), 0 0 .5rem color-mix(in srgb, var(--c) 25%, transparent);
+  color: var(--c);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: var(--text-xs);
+  line-height: 1;
+  white-space: nowrap;
+}
+.tag-ok, .badge-ok { --c: var(--ok); }
+.tag-info { --c: var(--info); }
+.tag-update, .badge-update, .badge-accent { --c: var(--accent); }
+.tag-conflict, .badge-conflict, .badge-warn { --c: var(--warn); }
+.badge-muted { --c: var(--muted); }
+
+/* ---------- Technical frame: corner crosses, mono label in the top border, data on the right ---------- */
+.frame {
+  --x: .5625rem;
+  --frame-bg: var(--bg);
+  position: relative;
+  border: 1px solid var(--line);
+}
+.frame::before {
+  --h: linear-gradient(var(--line-strong), var(--line-strong));
+  content: "";
+  position: absolute;
+  inset: calc(-1px - var(--x) / 2);
+  z-index: 1;
+  pointer-events: none;
+  background:
+    var(--h) 0 calc(var(--x) / 2 - .5px) / var(--x) 1px no-repeat,
+    var(--h) calc(var(--x) / 2 - .5px) 0 / 1px var(--x) no-repeat,
+    var(--h) 100% calc(var(--x) / 2 - .5px) / var(--x) 1px no-repeat,
+    var(--h) calc(100% - var(--x) / 2 + .5px) 0 / 1px var(--x) no-repeat,
+    var(--h) 0 calc(100% - var(--x) / 2 + .5px) / var(--x) 1px no-repeat,
+    var(--h) calc(var(--x) / 2 - .5px) 100% / 1px var(--x) no-repeat,
+    var(--h) 100% calc(100% - var(--x) / 2 + .5px) / var(--x) 1px no-repeat,
+    var(--h) calc(100% - var(--x) / 2 + .5px) 100% / 1px var(--x) no-repeat;
+}
+.frame-label, .frame-data {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 0;
+  translate: 0 -50%;
+  padding-inline: var(--space-2);
+  background: var(--frame-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.frame-label { inset-inline-start: var(--space-4); }
+.frame-data { inset-inline-end: var(--space-4); letter-spacing: .04em; text-transform: none; }
 
 /* Inputs */
 .field, .tactical-input {
@@ -266,7 +384,8 @@ input:hover, select:hover { border-color: var(--line-strong); }
   gap: var(--space-3);
   min-height: var(--colhead-h);
   padding-inline: var(--space-4);
-  background: var(--panel);
+  background: var(--layer-1);
+  box-shadow: var(--edge);
   border-bottom: 1px solid var(--line);
 }
 .col-head > .spacer { flex: 1; }
@@ -297,24 +416,7 @@ input:hover, select:hover { border-color: var(--line-strong); }
   color: var(--muted);
 }
 
-/* Badges: sentence case, weight 700 */
-.badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 1.5rem;
-  padding-inline: var(--space-2);
-  border: 1px solid currentColor;
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-.badge-update { color: var(--accent); }
-.badge-conflict { color: var(--warn); }
-.badge-ok { color: var(--ok); background: transparent; }
-.badge-accent { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-.badge-warn { background: var(--warn); border-color: var(--warn); color: var(--accent-fg); }
-.badge-muted { border-color: var(--line-strong); color: var(--muted); background: var(--bg); }
+/* Old names share the tag look. The VM lot deletes the .badge-* half once the JSX is swapped. */
 
 /* Character list (Library and Browse) */
 .char-search-wrap {
@@ -344,10 +446,12 @@ input:hover, select:hover { border-color: var(--line-strong); }
   background: transparent;
   font-size: var(--text-md);
 }
-.char-row:hover { background: var(--panel-hover); }
-.char-row.is-selected {
-  background: var(--panel);
-  border-left-color: var(--accent);
+.char-row:hover, .cat-btn:hover:not(:disabled) { background: var(--layer-3); }
+/* Single selection: 3px accent bar on the left + layer-2 */
+.char-row.is-selected,
+.cat-list .cat-btn[aria-pressed="true"]:not(:disabled) {
+  background: var(--layer-2);
+  border-inline-start-color: var(--accent);
   color: var(--fg-strong);
   font-weight: 600;
 }
@@ -382,6 +486,35 @@ input:hover, select:hover { border-color: var(--line-strong); }
   accent-color: var(--accent);
   cursor: pointer;
 }
+.radio-row {
+  padding-inline: var(--space-3);
+  border-inline-start: 3px solid transparent;
+  transition-property: background-color, border-color;
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-ui);
+}
+.radio-row:hover { background: var(--layer-3); }
+/* Checked: whole row in layer-2 with the accent bar */
+.radio-row:has(:checked) { background: var(--layer-2); border-inline-start-color: var(--accent); }
+.radio-row b { font-weight: 600; color: var(--fg-strong); }
+
+/* Tab underline: grows from the center on hover (scaleX, 300ms), full on the active tab.
+   Topbar tabs, Library/Profile sub-tabs and the category bar share it. */
+.tab-btn, .catbar button { position: relative; }
+.tab-btn::after, .catbar button::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  height: 2px;
+  background: var(--line-strong);
+  transform: scaleX(0);
+  transition: transform var(--dur-slow) var(--ease-ui), background-color var(--dur-base) var(--ease-ui);
+}
+.tab-btn:hover::after, .catbar button:hover::after { transform: scaleX(1); }
+.tab-btn[aria-current="page"]::after, .tab-btn[aria-selected="true"]::after,
+.catbar button[aria-current="page"]::after { transform: scaleX(1); background: var(--accent); }
+.tab-btn:focus-visible, .catbar button:focus-visible { outline-offset: -2px; }
 
 /* Empty states */
 .empty-state {
@@ -463,6 +596,40 @@ input:hover, select:hover { border-color: var(--line-strong); }
   font-size: var(--text-xs);
   text-align: center;
 }
+
+/* ---------- Signal: power-on flicker plus two thin slices, driven by JS ---------- */
+.sinal-fx { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.sinal-fx[data-fatia]::before,
+.sinal-fx[data-fatia]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--signal);
+  opacity: .35;
+}
+.sinal-fx[data-fatia]::before {
+  clip-path: inset(var(--f1-y) 0 calc(100% - var(--f1-y) - var(--f1-h)) 0);
+  translate: var(--f1-x) 0;
+}
+.sinal-fx[data-fatia]::after {
+  clip-path: inset(var(--f2-y) 0 calc(100% - var(--f2-y) - var(--f2-h)) 0);
+  translate: var(--f2-x) 0;
+}
+
+/* ---------- Cifra: the real letter holds its space, the random glyph floats on top ---------- */
+.cifra .l { display: inline; }
+.cifra .o { display: none; }
+.cifra .l[data-s] { position: relative; display: inline-block; visibility: hidden; }
+.cifra .l[data-s] > .o {
+  display: block;
+  visibility: visible;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  color: var(--muted);
+}
+.cifra .w { white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

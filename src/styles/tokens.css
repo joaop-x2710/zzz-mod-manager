@@ -1,31 +1,42 @@
 :root {
-  --bg: #111111;
-  --panel: #181818;
-  --panel-alt: #141414;
-  --panel-hover: #202020;
-  --line: #2a2a2a;
-  --line-strong: #3d3d3d;
-  --fg: #e6e6e6;
-  --fg-strong: #fff;
-  --muted: #8a8a8a;
-  --accent: #E8FF2A;
-  --accent-hover: #f3ff70;
-  --accent-fg: #111;
-  --accent-bg: #171911;
-  --accent-drop-bg: #232613;
-  --warn: #ff5a3c;
-  --warn-bg: #1d1412;
-  --warn-fg: #ffd5cd;
-  --ok: #5ce08a;
-  --overlay: rgba(17, 17, 17, 0.9);
-  --radius: 0;
+  /* background and layers: white with alpha over the background, never a new solid grey */
+  --bg: #0E0F0C;
+  --layer-1: rgb(255 255 255 / .04);   /* columns, panels */
+  --layer-2: rgb(255 255 255 / .07);   /* cards, highlighted rows */
+  --layer-3: rgb(255 255 255 / .11);   /* hover */
+  --raised: #171814;                    /* modal and popover: opaque, over the backdrop */
+  --line: rgb(255 255 255 / .08);
+  --line-strong: rgb(255 255 255 / .14);
+  --edge: inset 0 1px 0 rgb(255 255 255 / .08);   /* light edge on top of layers */
+  --shadow-pop: 0 1.5rem 3rem -1rem rgb(0 0 0 / .75), 0 0 0 1px var(--line-strong);
+  --overlay: rgb(5 6 4 / .72);
 
-  --font-display: "M PLUS Rounded 1c", "Segoe UI", sans-serif;
-  --font-sans: "Segoe UI", system-ui, sans-serif;
+  --fg: #E6E7E1;
+  --fg-strong: #FFFFFF;
+  --muted: #8E9087;
+
+  /* each color has one role */
+  --accent: #E8FF2A;        /* action */
+  --accent-soft: color-mix(in srgb, var(--accent) 8%, transparent);
+  --accent-fg: #0E0F0C;
+  --accent-hover: #f3ff70;
+  --info: #3FE0D0;          /* information, download in progress */
+  --info-soft: color-mix(in srgb, var(--info) 10%, transparent);
+  --warn: #FF5A3C;          /* conflict, error, destructive */
+  --warn-soft: color-mix(in srgb, var(--warn) 10%, transparent);
+  --warn-fg: #ffd5cd;
+  --ok: #5CE08A;            /* installed, done */
+  --signal: #FF3D8B;        /* only inside the Signal; never in static UI */
+
+  --radius: 0;
+  --cut: .75rem;            /* CTA bevel */
+
+  --font-display: "Inter Tight", "Segoe UI", sans-serif;
+  --font-sans: "Inter Tight", "Segoe UI", sans-serif;
   --font-num: var(--font-sans);
-  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
   /* Uppercase only on headings and tabs */
   --label-case: uppercase;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, monospace;
 
   --text-xs: .8125rem;
   --text-sm: .875rem;
@@ -50,12 +61,20 @@
   --colhead-h: 3rem;
   --hit-slop: .375rem;
 
-  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-ui: cubic-bezier(.16, 1, .3, 1);
+  --ease-out: var(--ease-ui);
   --ease-in-out: cubic-bezier(.65, 0, .35, 1);
   --dur-fast: 150ms;
   --dur-base: 200ms;
-  /* Alias for CSS not yet migrated to --dur-* */
-  --tr-fast: var(--dur-fast) var(--ease-out);
+  --dur-slow: 300ms;
+
+  /* alias v1.1: remover no VM */
+  --panel: var(--raised);
+  --panel-alt: var(--raised);
+  --panel-hover: var(--layer-3);
+  --accent-bg: var(--accent-soft);
+  --accent-drop-bg: var(--accent-soft);
+  --warn-bg: var(--warn-soft);
 
   color-scheme: dark;
 }
