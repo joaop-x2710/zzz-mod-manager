@@ -61,6 +61,16 @@
   color: var(--fg-strong);
 }
 .mod-row.is-off .mod-title { color: var(--muted); }
+.mod-text { display: grid; min-width: 0; line-height: 1.25; }
+/* Source file: tells apart files of the same mod, which share a title */
+.mod-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
 .mod-group {
   flex: none;
   font-family: var(--font-sans);

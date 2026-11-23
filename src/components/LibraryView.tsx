@@ -213,7 +213,8 @@ export function LibraryView({
         mod.id.toLowerCase().includes(normalizedQuery) ||
         (mod.group?.toLowerCase().includes(normalizedQuery) ?? false) ||
         charName.toLowerCase().includes(normalizedQuery) ||
-        (mod.meta?.author?.toLowerCase().includes(normalizedQuery) ?? false);
+        (mod.meta?.author?.toLowerCase().includes(normalizedQuery) ?? false) ||
+        (mod.meta?.file_name?.toLowerCase().includes(normalizedQuery) ?? false);
 
       if (!matchesModOrChar) continue;
 
@@ -249,7 +250,8 @@ export function LibraryView({
         mod.id.toLowerCase().includes(normalizedQuery) ||
         (mod.group?.toLowerCase().includes(normalizedQuery) ?? false) ||
         charName.toLowerCase().includes(normalizedQuery) ||
-        (mod.meta?.author?.toLowerCase().includes(normalizedQuery) ?? false)
+        (mod.meta?.author?.toLowerCase().includes(normalizedQuery) ?? false) ||
+        (mod.meta?.file_name?.toLowerCase().includes(normalizedQuery) ?? false)
       );
     });
   }, [mods, selectedCharacter, normalizedQuery]);
@@ -473,7 +475,14 @@ export function LibraryView({
                     aria-current={isSelected ? "true" : undefined}
                     onClick={() => onSelectMod(mod.id)}
                   >
-                    <span className="mod-title">{mod.display_name}</span>
+                    <span className="mod-text">
+                      <span className="mod-title">{mod.display_name}</span>
+                      {mod.meta?.file_name && (
+                        <span className="mod-file" title={mod.meta.file_name}>
+                          {mod.meta.file_name}
+                        </span>
+                      )}
+                    </span>
                     {mod.group && <span className="mod-group">{mod.group}</span>}
                   </button>
 
@@ -493,7 +502,11 @@ export function LibraryView({
                         if (!isToggling) onToggleMod(mod);
                       }}
                       aria-disabled={isToggling ? "true" : undefined}
-                      aria-label={t("library.toggleLabel", { name: mod.display_name })}
+                      aria-label={t("library.toggleLabel", {
+                        name: mod.meta?.file_name
+                          ? `${mod.display_name} (${mod.meta.file_name})`
+                          : mod.display_name,
+                      })}
                     />
                   </label>
                 </div>
@@ -604,12 +617,15 @@ export function LibraryView({
               <dt>{t("library.fieldAuthor")}</dt>
               <dd>{selectedMod.meta?.author || "-"}</dd>
 
-              <dt>{t("library.fieldFile")}</dt>
-              <dd className="mono-cell">
-                {[selectedMod.meta?.file_name, selectedMod.meta?.version]
-                  .filter(Boolean)
-                  .join(" / ") || "-"}
-              </dd>
+              {selectedMod.meta?.file_name && (
+                <>
+                  <dt>{t("library.fieldSourceFile")}</dt>
+                  <dd className="mono-cell">{selectedMod.meta.file_name}</dd>
+                </>
+              )}
+
+              <dt>{t("library.fieldVersion")}</dt>
+              <dd className="mono-cell">{selectedMod.meta?.version || "-"}</dd>
 
               <dt>{t("library.fieldFolderId")}</dt>
               <dd className="mono-cell">{selectedMod.id}</dd>

@@ -824,7 +824,7 @@ pub async fn import_paths(
     let imported_entries = tokio::task::spawn_blocking(move || {
         let mut out = Vec::with_capacity(paths.len());
         for raw in paths {
-            let entry = library::import::import_archive_or_dir(&mods_dir, Path::new(&raw), None)
+            let entry = library::import::import_archive_or_dir(&mods_dir, Path::new(&raw), None, None)
                 .map_err(|e| e.to_string())?;
             out.push(entry);
         }
@@ -992,10 +992,18 @@ pub async fn download(
     tauri::async_runtime::spawn(async move {
         if let Ok(archive_path) = downloader.wait_job(job_id).await {
             let meta = build_meta_from_profile(&profile, &target_file, now_epoch_secs());
+            // Files of one mod share a title; name the folder after the file so variants differ.
+            let folder_hint = (profile.files.len() > 1)
+                .then(|| library::import::variant_folder_name(&profile.name, &target_file.name));
             let import_src = archive_path.clone();
             let import_mods_dir = mods_dir.clone();
             let imported = tokio::task::spawn_blocking(move || {
-                library::import::import_archive_or_dir(&import_mods_dir, &import_src, Some(meta))
+                library::import::import_archive_or_dir(
+                    &import_mods_dir,
+                    &import_src,
+                    Some(meta),
+                    folder_hint.as_deref(),
+                )
             })
             .await;
             let _ = tokio::fs::remove_file(&archive_path).await;

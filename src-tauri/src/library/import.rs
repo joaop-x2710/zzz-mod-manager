@@ -411,6 +411,36 @@ fn sanitize_folder_name(raw: &str) -> String {
     }
 }
 
+const MAX_VARIANT_FOLDER_CHARS: usize = 120;
+
+/// Folder name for one file of a multi-file mod: "{title} - {file stem}", capped for Windows paths.
+/// The title is cut first so the file name, the part that tells variants apart, survives.
+pub fn variant_folder_name(title: &str, file_name: &str) -> String {
+    let file_name = file_name.trim();
+    let lower = file_name.to_ascii_lowercase();
+    let stem = [".zip", ".7z", ".rar"]
+        .iter()
+        .find(|ext| lower.ends_with(*ext))
+        .map_or(file_name, |ext| &file_name[..file_name.len() - ext.len()])
+        .trim();
+    let title = title.trim();
+
+    let joined = if title.is_empty() || stem.is_empty() {
+        format!("{title}{stem}")
+    } else {
+        let room = MAX_VARIANT_FOLDER_CHARS.saturating_sub(stem.chars().count() + 3);
+        let short: String = title.chars().take(room).collect();
+        let short = short.trim_end();
+        if short.is_empty() {
+            stem.to_string()
+        } else {
+            format!("{short} - {stem}")
+        }
+    };
+    let capped: String = joined.chars().take(MAX_VARIANT_FOLDER_CHARS).collect();
+    sanitize_folder_name(&capped)
+}
+
 fn unique_target_name(mods_dir: &Path, base: &str) -> String {
     let sanitized = sanitize_folder_name(base);
     if !mods_dir.join(&sanitized).exists() {
@@ -427,10 +457,12 @@ fn unique_target_name(mods_dir: &Path, base: &str) -> String {
 }
 
 /// Imports a `.zip`, `.7z`, `.rar`, or directory into `mods_dir` safely using a staging folder.
+/// `folder_hint`, when given, names the folder instead of the title (which stays the display title).
 pub fn import_archive_or_dir(
     mods_dir: &Path,
     src_path: &Path,
     meta: Option<ZmmMeta>,
+    folder_hint: Option<&str>,
 ) -> Result<ModEntry, LibraryError> {
     let staging_dir = create_staging_dir(mods_dir)?;
     let mut guard = TempDirGuard::new(staging_dir.clone());
@@ -467,7 +499,7 @@ pub fn import_archive_or_dir(
         write_meta_atomic(&staging_dir, &m)?;
     }
 
-    let target_name = unique_target_name(mods_dir, &raw_name);
+    let target_name = unique_target_name(mods_dir, folder_hint.unwrap_or(&raw_name));
     let target_dir = mods_dir.join(&target_name);
     fs::rename(&staging_dir, &target_dir)?;
     guard.defuse();
@@ -799,6 +831,45 @@ mod tests {
     use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
 
+    #[test]
+    fn variant_folder_name_joins_title_and_stem() {
+        assert_eq!(
+            variant_folder_name("Censor Remover & No Outlines", "no_outlines_0ef81.zip"),
+            "Censor Remover & No Outlines - no_outlines_0ef81"
+        );
+        assert_eq!(variant_folder_name("Mod", "a.7z"), "Mod - a");
+        assert_eq!(variant_folder_name("Mod", "a.RAR"), "Mod - a");
+        assert_eq!(variant_folder_name("Mod", "readme.txt"), "Mod - readme.txt");
+    }
+
+    #[test]
+    fn variant_folder_name_sanitizes_windows_chars() {
+        assert_eq!(
+            variant_folder_name("A: B?", "x<y>|z.zip"),
+            "A_ B_ - x_y__z"
+        );
+        assert_eq!(variant_folder_name("Mod.", "v1..zip"), "Mod. - v1");
+    }
+
+    #[test]
+    fn variant_folder_name_handles_empty_parts() {
+        assert_eq!(variant_folder_name("  ", "file.zip"), "file");
+        assert_eq!(variant_folder_name("Title", ".zip"), "Title");
+        assert_eq!(variant_folder_name("", ""), "ImportedMod");
+    }
+
+    #[test]
+    fn variant_folder_name_truncates_title_first() {
+        let title = "T".repeat(300);
+        let name = variant_folder_name(&title, "variant_b.zip");
+        assert_eq!(name.chars().count(), MAX_VARIANT_FOLDER_CHARS);
+        assert!(name.ends_with(" - variant_b"));
+
+        let long_file = format!("{}.zip", "f".repeat(200));
+        let name = variant_folder_name("Title", &long_file);
+        assert_eq!(name, "f".repeat(MAX_VARIANT_FOLDER_CHARS));
+    }
+
     fn create_zip_file(path: &Path, entries: &[(&str, &[u8])]) {
         let file = File::create(path).expect("create zip");
         let mut zip = ZipWriter::new(file);
@@ -828,7 +899,7 @@ mod tests {
             ],
         );
 
-        let entry = import_archive_or_dir(&mods_dir, &zip_path, None).expect("import zip");
+        let entry = import_archive_or_dir(&mods_dir, &zip_path, None, None).expect("import zip");
         assert_eq!(entry.folder_name, "Ellen_Maid");
         assert_eq!(entry.character, "Ellen Joe");
         assert!(entry.path.join("mod.ini").is_file());
@@ -853,7 +924,7 @@ mod tests {
             ],
         );
 
-        let err = import_archive_or_dir(&mods_dir, &zip_path, None)
+        let err = import_archive_or_dir(&mods_dir, &zip_path, None, None)
             .expect_err("must reject traversal");
         assert!(matches!(err, LibraryError::PathTraversal(_)));
         assert!(!tmp.path().join("evil.ini").exists());
@@ -960,7 +1031,7 @@ mod tests {
             .expect("add symlink");
         zip.finish().expect("finish zip");
 
-        let err = import_archive_or_dir(&mods_dir, &zip_path, None)
+        let err = import_archive_or_dir(&mods_dir, &zip_path, None, None)
             .expect_err("must reject unix symlink entry");
         assert!(matches!(err, LibraryError::PathTraversal(_)));
     }
