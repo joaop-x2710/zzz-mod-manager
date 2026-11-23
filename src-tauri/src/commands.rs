@@ -831,6 +831,23 @@ pub async fn assign_character(
     Ok(dto)
 }
 
+/// Imports every path, continuing past failures; each error names the file it came from.
+fn import_paths_in_dir(mods_dir: &Path, paths: &[String]) -> (Vec<ModEntry>, Vec<String>) {
+    let mut imported = Vec::with_capacity(paths.len());
+    let mut errors = Vec::new();
+    for raw in paths {
+        let path = Path::new(raw);
+        match library::import::import_archive_or_dir(mods_dir, path, None, None) {
+            Ok(entry) => imported.push(entry),
+            Err(e) => {
+                let name = path.file_name().map_or_else(|| raw.into(), |n| n.to_string_lossy());
+                errors.push(format!("{name}: {e}"));
+            }
+        }
+    }
+    (imported, errors)
+}
+
 #[tauri::command]
 pub async fn import_paths(
     state: State<'_, AppState>,
@@ -839,19 +856,16 @@ pub async fn import_paths(
 ) -> Result<Vec<LibraryModDto>, String> {
     let mods_dir = resolve_mods_dir(&state)?;
     let sync_dir = mods_dir.clone();
-    let imported = tokio::task::spawn_blocking(move || {
-        let mut out = Vec::with_capacity(paths.len());
-        for raw in paths {
-            let entry = library::import::import_archive_or_dir(&mods_dir, Path::new(&raw), None, None)
-                .map_err(|e| e.to_string())?;
-            out.push(entry);
-        }
-        Ok::<_, String>(out)
-    })
-    .await;
-    // Earlier paths may have been imported even when a later one failed
+    let imported = tokio::task::spawn_blocking(move || import_paths_in_dir(&mods_dir, &paths))
+        .await
+        .map_err(|e| format!("import task failed: {e}"))?;
     spawn_shaderfixes_sync(app.clone(), sync_dir);
-    let imported_entries = imported.map_err(|e| format!("import task failed: {e}"))??;
+    let (imported_entries, errors) = imported;
+    if !errors.is_empty() {
+        // The other paths are already on disk, so the library must still refresh
+        let _ = app.emit("library://changed", ());
+        return Err(errors.join("\n"));
+    }
 
     let remote_dates = state
         .remote_dates
@@ -1454,6 +1468,79 @@ mod tests {
             fs::read_to_string(&settings_path).expect("read settings"),
             "{ corrupt json !!!"
         );
+    }
+
+    fn zip_with(path: &Path, entries: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).expect("create zip"));
+        for (name, data) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .expect("start file");
+            zip.write_all(data).expect("write");
+        }
+        zip.finish().expect("finish zip");
+    }
+
+    #[test]
+    fn import_paths_in_dir_keeps_going_past_a_bad_item() {
+        let tmp = TempDir::new().expect("tempdir");
+        let mods_dir = tmp.path().join("Mods");
+        let src = tmp.path().join("Drop Zone");
+        fs::create_dir_all(&src).expect("src");
+
+        let upper = src.join("Censor Remover & No Outlines.ZIP");
+        zip_with(&upper, &[("Wrapper/mod.ini", b"[Constants]\n")]);
+        let bad = src.join("notes.txt");
+        fs::write(&bad, "x").expect("bad");
+        let folder = src.join("Pasta Ação");
+        fs::create_dir_all(folder.join("Only Child")).expect("folder");
+        fs::write(folder.join("Only Child").join("a.ini"), "[Constants]\n").expect("ini");
+        let corrupt = src.join("broken.7Z");
+        fs::write(&corrupt, "not a 7z").expect("corrupt");
+
+        let paths: Vec<String> = [&upper, &bad, &folder, &corrupt]
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let (imported, errors) = import_paths_in_dir(&mods_dir, &paths);
+
+        let names: Vec<_> = imported.iter().map(|e| e.folder_name.as_str()).collect();
+        assert_eq!(names, ["Censor Remover & No Outlines", "Pasta Ação"]);
+        assert!(mods_dir.join("Censor Remover & No Outlines/mod.ini").is_file());
+        assert!(mods_dir.join("Pasta Ação/a.ini").is_file());
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors[0].starts_with("notes.txt: "), "{errors:?}");
+        assert!(errors[1].starts_with("broken.7Z: "), "{errors:?}");
+        let leftovers = fs::read_dir(&mods_dir)
+            .expect("read")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".zmm-"))
+            .count();
+        assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn settings_without_download_mode_default_to_automatic() {
+        let tmp = TempDir::new().expect("tempdir");
+        fs::write(tmp.path().join("settings.json"), r#"{"mods_dir":null}"#).expect("write");
+        let store = SettingsStore::load(tmp.path());
+        assert!(!store.corrupt);
+        assert_eq!(store.settings.download_mode, download::Mode::Automatic);
+
+        fs::write(
+            tmp.path().join("settings.json"),
+            r#"{"mods_dir":null,"download_mode":"Default"}"#,
+        )
+        .expect("write");
+        assert_eq!(SettingsStore::load(tmp.path()).settings.download_mode, download::Mode::Default);
+
+        // Unknown mode trips the write gate instead of silently resetting the file
+        fs::write(
+            tmp.path().join("settings.json"),
+            r#"{"mods_dir":null,"download_mode":"Turbo"}"#,
+        )
+        .expect("write");
+        assert!(SettingsStore::load(tmp.path()).corrupt);
     }
 
     #[tokio::test]

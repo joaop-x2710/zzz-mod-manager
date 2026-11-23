@@ -280,4 +280,56 @@ mod tests {
 
         assert_eq!(check_mod_update(&meta, &item), None);
     }
+
+    fn item(mdate: i64, files: Vec<GbRemoteFile>) -> ItemDate {
+        ItemDate { mod_id: 742448, profile_url: None, mdate, files }
+    }
+
+    #[test]
+    fn check_mod_update_installed_file_removed_picks_newest_upload() {
+        let meta = base_meta(100, "ellen_v1_a1b2c.zip", 1_700_000_000);
+        let newest = remote_file(302, "ellen_v2_q1w2e.zip", 1_700_003_000);
+        let got = check_mod_update(
+            &meta,
+            &item(1_700_003_000, vec![remote_file(301, "old_extra.zip", 1_699_000_000), newest.clone()]),
+        );
+        assert_eq!(got, Some(newest));
+    }
+
+    #[test]
+    fn check_mod_update_installed_file_removed_nothing_newer_returns_none() {
+        let meta = base_meta(100, "ellen_v1_a1b2c.zip", 1_700_000_000);
+        let got = check_mod_update(&meta, &item(1_700_003_000, vec![remote_file(301, "x.zip", 1_699_000_000)]));
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn check_mod_update_same_second_is_not_an_update() {
+        let meta = base_meta(100, "ellen_a1b2c.zip", 1_700_000_000);
+        let got = check_mod_update(
+            &meta,
+            &item(1_700_000_000, vec![remote_file(205, "ellen_z9y8x.zip", 1_700_000_000)]),
+        );
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn check_mod_update_without_dates_or_remote_row() {
+        // Removed or private mod: Core/Item/Data row parses to mdate 0, no files
+        let meta = base_meta(100, "ellen_a1b2c.zip", 1_700_000_000);
+        assert_eq!(check_mod_update(&meta, &item(0, vec![])), None);
+
+        // No source_mdate nor installed_at: nothing to compare against
+        let bare = ZmmMeta { gb_id: Some(742448), ..Default::default() };
+        assert_eq!(check_mod_update(&bare, &item(1_700_003_000, vec![remote_file(1, "a.zip", 1_700_003_000)])), None);
+
+        // Legacy meta without file_id falls back to installed_at and the newest newer file
+        let legacy = ZmmMeta { gb_id: Some(742448), installed_at: Some(1_700_000_000), ..Default::default() };
+        let newer = remote_file(2, "b.zip", 1_700_002_000);
+        let got = check_mod_update(
+            &legacy,
+            &item(1_700_002_000, vec![remote_file(1, "a.zip", 1_699_000_000), newer.clone()]),
+        );
+        assert_eq!(got, Some(newer));
+    }
 }
