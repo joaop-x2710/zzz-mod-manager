@@ -67,18 +67,27 @@ export function FileChecklist({
           const locked = lockedIds?.has(file.id) ?? false;
           const tag = tagFor?.(file);
           return (
-            <li key={file.id} className="profile-file-row">
+            <li
+              key={file.id}
+              className="profile-file-row file-check-item"
+              // The whole row toggles, except the checkbox itself and the details block
+              onClick={(e) => {
+                if (inert || locked || (e.target as HTMLElement).closest("details, input")) return;
+                toggle(file.id, !checked.has(file.id));
+              }}
+            >
               <div className="profile-file-info">
-                <label className="file-check-row">
+                <div className="file-check-row">
                   <input
                     type="checkbox"
                     checked={!locked && checked.has(file.id)}
                     disabled={inert || locked}
+                    aria-label={file.name}
                     onChange={(e) => toggle(file.id, e.target.checked)}
                   />
                   <span className="profile-file-name">{file.name}</span>
                   {tag && <span className="badge badge-accent">{tag}</span>}
-                </label>
+                </div>
                 <div className="profile-file-meta tabular">
                   <span>{formatBytes(file.size)}</span>
                   <span>{formatEpochDate(file.date_added)}</span>
