@@ -14,6 +14,8 @@ interface FileChecklistProps {
   lockedIds?: Set<number>;
   tagFor?: (file: GbRemoteFile) => string | null;
   notice?: ReactNode;
+  /** Shows the combined size of the checked files next to the action. */
+  showTotal?: boolean;
   onConfirm: (ids: number[]) => void;
 }
 
@@ -27,6 +29,7 @@ export function FileChecklist({
   lockedIds,
   tagFor,
   notice,
+  showTotal = false,
   onConfirm,
 }: FileChecklistProps) {
   const [checked, setChecked] = useState<Set<number>>(() => new Set(preselectedIds));
@@ -94,6 +97,15 @@ export function FileChecklist({
       </ul>
       {notice}
       <div className="file-check-foot">
+        {showTotal && (
+          <span className="file-check-total tabular" aria-live="polite">
+            {t("files.total", {
+              size: formatBytes(
+                selectable.reduce((sum, f) => (checked.has(f.id) ? sum + f.size : sum), 0),
+              ),
+            })}
+          </span>
+        )}
         <button
           type="button"
           className="btn-primary"

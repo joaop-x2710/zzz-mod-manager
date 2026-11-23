@@ -28,6 +28,32 @@ export function formatEpochDate(epochSecs: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+const RELATIVE_STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 365 * 86400],
+  ["month", 30 * 86400],
+  ["day", 86400],
+  ["hour", 3600],
+  ["minute", 60],
+];
+const relativeFormat = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
+
+/** "16 days ago" style; "-" when GameBanana sent no date. */
+export function formatRelativeDate(epochSecs: number): string {
+  if (!epochSecs) return "-";
+  const diff = epochSecs - Date.now() / 1000;
+  for (const [unit, secs] of RELATIVE_STEPS) {
+    if (Math.abs(diff) >= secs) return relativeFormat.format(Math.trunc(diff / secs), unit);
+  }
+  return relativeFormat.format(0, "minute");
+}
+
+export function formatDateTime(epochSecs: number): string {
+  if (!epochSecs) return "-";
+  return new Date(epochSecs * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+}
+
+export const formatCount = (n: number) => n.toLocaleString("en-US");
+
 /**
  * Converts untrusted GameBanana HTML descriptions to clean plain text
  * without inserting raw HTML into the live DOM.

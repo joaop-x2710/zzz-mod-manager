@@ -229,6 +229,25 @@ pub struct DownloadCountEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChangeLogEntry {
+    pub text: String,
+    pub category: String,
+}
+
+/// One post from a mod's Updates feed (its changelog).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModUpdate {
+    pub id: u64,
+    pub name: String,
+    pub version: Option<String>,
+    pub date_added: i64,
+    pub profile_url: String,
+    pub changes: Vec<ChangeLogEntry>,
+    /// Raw HTML body; the frontend turns it into plain text.
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ItemDate {
     pub mod_id: u64,
     pub profile_url: Option<String>,
@@ -420,6 +439,40 @@ struct RawProfileResponse {
     like_count: u64,
     #[serde(rename = "_nViewCount", default)]
     view_count: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawChangeLogEntry {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    cat: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawUpdate {
+    #[serde(rename = "_idRow")]
+    id: u64,
+    #[serde(rename = "_sName", default)]
+    name: String,
+    #[serde(rename = "_sVersion", default)]
+    version: Option<String>,
+    #[serde(rename = "_tsDateAdded", default)]
+    date_added: i64,
+    #[serde(rename = "_sProfileUrl", default)]
+    profile_url: String,
+    #[serde(rename = "_aChangeLog", default)]
+    changes: Vec<RawChangeLogEntry>,
+    #[serde(rename = "_sText", default)]
+    text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawUpdatesResponse {
+    #[serde(rename = "_aMetadata")]
+    metadata: RawMetadata,
+    #[serde(rename = "_aRecords", default)]
+    records: Vec<RawUpdate>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -720,6 +773,37 @@ pub(crate) fn parse_mod_profile(json: &str) -> Result<ModProfile, GbError> {
         view_count: raw.view_count,
         date_added: raw.date_added,
         image_urls,
+    })
+}
+
+pub(crate) fn parse_updates(json: &str, page: u32) -> Result<Page<ModUpdate>, GbError> {
+    let raw: RawUpdatesResponse = serde_json::from_str(json)?;
+    let records = raw
+        .records
+        .into_iter()
+        .map(|r| ModUpdate {
+            id: r.id,
+            name: r.name,
+            version: non_empty(r.version),
+            date_added: r.date_added,
+            profile_url: r.profile_url,
+            changes: r
+                .changes
+                .into_iter()
+                .filter(|c| !c.text.trim().is_empty())
+                .map(|c| ChangeLogEntry {
+                    text: c.text,
+                    category: c.cat,
+                })
+                .collect(),
+            text: non_empty(r.text),
+        })
+        .collect();
+    Ok(Page {
+        records,
+        total_count: raw.metadata.record_count,
+        is_completed: raw.metadata.is_complete,
+        page,
     })
 }
 

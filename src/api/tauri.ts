@@ -7,6 +7,7 @@ import type {
   LibraryModDto,
   ModProfile,
   ModSummary,
+  ModUpdate,
   Page,
   RatingsEntry,
   RootCategory,
@@ -130,6 +131,10 @@ export function gbList(
 
 export function gbProfile(modId: number): Promise<ModProfile> {
   return invoke<ModProfile>("gb_profile", { modId });
+}
+
+export function gbUpdates(modId: number, page: number): Promise<Page<ModUpdate>> {
+  return invoke<Page<ModUpdate>>("gb_updates", { modId, page });
 }
 
 export function gbContentRatings(ids: number[]): Promise<RatingsEntry[]> {

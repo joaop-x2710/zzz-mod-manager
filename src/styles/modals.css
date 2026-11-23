@@ -323,7 +323,8 @@
 .file-check .profile-file-meta { margin-inline-start: calc(1rem + var(--space-2)); }
 .file-details { margin-inline-start: calc(1rem + var(--space-2)); }
 .file-details p { color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
-.file-check-foot { display: flex; justify-content: flex-end; }
+.file-check-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); }
+.file-check-total { margin-inline-end: auto; font-size: var(--text-sm); color: var(--muted); }
 
 /* Narrow window: columns stack, the swap arrow turns vertical */
 @media (width < 48rem) {
@@ -350,6 +351,94 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+/* Profile drawer: meta, stage, download column, tabs */
+.pf-meta { display: grid; gap: var(--space-3); }
+.pf-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.pf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-sm);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: var(--text-xs);
+}
+.pf-chip .icon { width: 1rem; height: 1rem; color: var(--accent); }
+.pf-chip dt {
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-transform: var(--label-case);
+  letter-spacing: .06em;
+  color: var(--muted);
+}
+.pf-chip dd { color: var(--fg-strong); font-weight: 600; }
+
+.pf-row { display: flex; align-items: flex-start; gap: var(--space-4); }
+.pf-row .profile-preview-strip { flex: 1; min-width: 0; }
+.pf-dl { flex: none; display: grid; justify-items: stretch; gap: var(--space-2); inline-size: 15rem; }
+.pf-dl-btn { min-height: var(--control-lg); font-size: var(--text-md); }
+.pf-hint { font-size: var(--text-xs); color: var(--warn); }
+.pf-link {
+  justify-self: center;
+  padding: var(--space-1);
+  border: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.pf-link:hover:not(:disabled):not([aria-disabled="true"]) { color: var(--accent); background: transparent; }
+
+.pf-tabs { display: flex; gap: var(--space-2); border-block-end: 1px solid var(--line); }
+.pf-tabs .tab-btn { min-height: var(--control-lg); font-size: var(--text-sm); }
+.pf-tabs .tab-btn[aria-selected="true"],
+.pf-tabs .tab-btn[aria-selected="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--fg-strong);
+  border-block-end-color: var(--accent);
+}
+.pf-panel:focus-visible { outline-offset: 4px; }
+
+.pf-log { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.pf-log-item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.pf-log-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.pf-log-name {
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: var(--fg-strong);
+  text-transform: none;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.pf-log-date { margin-inline-start: auto; font-size: var(--text-xs); color: var(--muted); }
+.pf-log-changes { display: grid; gap: var(--space-1); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.pf-log-cat {
+  margin-inline-end: var(--space-2);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--text-xs);
+  color: var(--accent);
+}
+.pf-log-body, .pf-file-desc {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pf-log + .sk-list, .pf-log + .modal-error-box, .pf-more { margin-block-start: var(--space-3); }
+.pf-md5 { margin-block-start: var(--space-1); color: var(--muted); overflow-wrap: anywhere; }
+
+@media (width < 48rem) {
+  .pf-row { flex-direction: column; align-items: stretch; }
+  .pf-dl { inline-size: 100%; }
 }
 
 .profile-preview-stage {
@@ -389,12 +478,6 @@
   height: 100%;
   object-fit: cover;
   display: block;
-}
-
-.profile-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
 }
 
 .section-label {

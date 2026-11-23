@@ -167,6 +167,22 @@ export interface ModProfile {
   image_urls: GbImage[];
 }
 
+export interface ChangeLogEntry {
+  text: string;
+  category: string;
+}
+
+export interface ModUpdate {
+  id: number;
+  name: string;
+  version: string | null;
+  date_added: number;
+  profile_url: string;
+  changes: ChangeLogEntry[];
+  /** Raw HTML from GameBanana: pass through sanitizeHtmlToText. */
+  text: string | null;
+}
+
 export interface RatingsEntry {
   id: number;
   ratings: ContentRating[];

@@ -270,6 +270,23 @@ impl GameBananaClient {
         .await
     }
 
+    /// Changelog posts, newest first, DEFAULT_PER_PAGE per page.
+    pub async fn updates(&self, mod_id: u64, page: u32) -> Result<Page<ModUpdate>, GbError> {
+        let page = page.max(1);
+        let key = format!("updates:{mod_id}:page={page}");
+        let url = format!("{}/Mod/{mod_id}/Updates", self.apiv11_base);
+        let query = vec![
+            ("_nPage".to_string(), page.to_string()),
+            ("_nPerpage".to_string(), DEFAULT_PER_PAGE.to_string()),
+        ];
+
+        self.cached_fetch(&key, DEFAULT_TTL_SECS, || async {
+            let body = self.get_with_retry(&url, &query).await?;
+            parse_updates(&body, page)
+        })
+        .await
+    }
+
     /// Content ratings only come from the ~30 KB profile, so only the ratings are cached, per mod.
     /// A mod that fails to load is left out of the result.
     pub async fn content_ratings(&self, ids: &[u64]) -> Result<Vec<RatingsEntry>, GbError> {
@@ -1040,6 +1057,40 @@ mod tests {
         assert_eq!((roots[0].item_count, roots[0].category_count), (5351, 64));
         assert_eq!(roots[3].id, 30702);
         assert!(roots[3].icon_url.is_some());
+    }
+
+    #[test]
+    fn parses_updates_with_and_without_changelog() {
+        let json = r#"{"_aMetadata":{"_nRecordCount":7,"_nPerpage":3,"_bIsComplete":false},
+          "_aRecords":[
+            {"_idRow":465606,"_sName":"Bug Fix: Camera","_tsDateAdded":1792278067,
+             "_sProfileUrl":"https://gamebanana.com/updates/465606","_sText":"",
+             "_sVersion":"1.3.1","_aSubmitter":{"_sName":"x"},
+             "_aChangeLog":[{"text":"Global: Fixed camera.","cat":"Bugfix"},{"text":" ","cat":"Bugfix"}]},
+            {"_idRow":477490,"_sName":"Default skintone","_tsDateAdded":1795035932,
+             "_sProfileUrl":"https://gamebanana.com/updates/477490",
+             "_sText":"<p>Other than adding the moles</p>","_sVersion":"","_aChangeLog":[]},
+            {"_idRow":1,"_sName":"Bare"}
+          ]}"#;
+        let page = parse_updates(json, 1).expect("updates");
+        assert_eq!((page.total_count, page.is_completed, page.page), (7, false, 1));
+        assert_eq!(page.records.len(), 3);
+        let first = &page.records[0];
+        assert_eq!(first.version.as_deref(), Some("1.3.1"));
+        assert_eq!(
+            first.changes,
+            vec![ChangeLogEntry {
+                text: "Global: Fixed camera.".into(),
+                category: "Bugfix".into()
+            }]
+        );
+        assert_eq!(first.text, None);
+        let second = &page.records[1];
+        assert_eq!(second.version, None);
+        assert!(second.changes.is_empty());
+        assert_eq!(second.text.as_deref(), Some("<p>Other than adding the moles</p>"));
+        let bare = &page.records[2];
+        assert_eq!((bare.version.as_ref(), bare.date_added), (None, 0));
     }
 
     #[tokio::test]
