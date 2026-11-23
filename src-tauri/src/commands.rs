@@ -520,7 +520,14 @@ pub fn delete_mod_in_dir(mods_dir: &Path, id: &str) -> Result<(), String> {
         return Err(format!("Refusing to delete a folder outside the mods directory: {id}"));
     }
     // Non-canonical path: a top-level link is removed, never the folder it points to
-    fs::remove_dir_all(&path).map_err(|e| e.to_string())
+    fs::remove_dir_all(&path).map_err(|e| e.to_string())?;
+    // An emptied group folder would otherwise be scanned as a mod
+    if let Some(parent) = path.parent()
+        && parent != mods_dir
+    {
+        let _ = fs::remove_dir(parent);
+    }
+    Ok(())
 }
 
 const MAX_PREVIEW_BYTES: usize = 15 * 1024 * 1024;
@@ -1330,6 +1337,7 @@ mod tests {
 
         delete_mod_in_dir(&mods_dir, "Group/Ellen_A").expect("delete grouped mod");
         assert!(!mods_dir.join("Group/Ellen_A").exists());
+        assert!(!mods_dir.join("Group").exists());
     }
 
     #[test]
