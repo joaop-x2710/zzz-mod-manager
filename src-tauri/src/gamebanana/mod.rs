@@ -300,6 +300,49 @@ impl GameBananaClient {
             .collect())
     }
 
+    /// Download counts for listing cards (the listing omits them). One Core/Item/Data call per
+    /// BULK_MDATE_CHUNK_SIZE uncached ids; an id GameBanana rejects is left out of the result.
+    pub async fn download_counts(&self, ids: &[u64]) -> Result<Vec<DownloadCountEntry>, GbError> {
+        let mut seen = HashSet::with_capacity(ids.len());
+        let unique: Vec<u64> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+
+        let now = now_epoch_secs();
+        let mut counts: HashMap<u64, u64> = HashMap::with_capacity(unique.len());
+        let mut to_fetch = Vec::new();
+        for &id in &unique {
+            match self.cache_get::<u64>(&format!("dlcount:{id}"), now)? {
+                CacheLookup::Fresh(n) => {
+                    counts.insert(id, n);
+                }
+                _ => to_fetch.push(id),
+            }
+        }
+
+        for chunk in to_fetch.chunks(BULK_MDATE_CHUNK_SIZE) {
+            let mut query = Vec::with_capacity(chunk.len() * 3 + 1);
+            for id in chunk {
+                query.push(("itemtype[]".to_string(), "Mod".to_string()));
+                query.push(("itemid[]".to_string(), id.to_string()));
+                query.push(("fields[]".to_string(), "downloads".to_string()));
+            }
+            query.push(("return_keys".to_string(), "1".to_string()));
+            let body = self.get_with_retry(&self.core_item_data_url, &query).await?;
+            let rows: Vec<serde_json::Value> = serde_json::from_str(&body)?;
+            let fetched_at = now_epoch_secs();
+            for (&id, row) in chunk.iter().zip(rows) {
+                if let Some(n) = row.get("downloads").and_then(|v| v.as_u64()) {
+                    self.cache_put(&format!("dlcount:{id}"), &n, fetched_at, LONG_TTL_SECS)?;
+                    counts.insert(id, n);
+                }
+            }
+        }
+
+        Ok(unique
+            .into_iter()
+            .filter_map(|id| counts.get(&id).map(|&download_count| DownloadCountEntry { id, download_count }))
+            .collect())
+    }
+
     pub async fn fileservers(&self) -> Result<Vec<FileServer>, GbError> {
         let key = "fileservers:page=1";
         let url = format!("{}/Util/Fileservers", self.apiv11_base);
@@ -1057,6 +1100,64 @@ mod tests {
         let too_many: Vec<u64> = (1..=51).collect();
         let err = client.content_ratings(&too_many).await.unwrap_err();
         assert!(matches!(err, GbError::InvalidInput(_)));
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn download_counts_batches_caches_and_omits_unknown() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let batches = Arc::new(Mutex::new(Vec::<Vec<u64>>::new()));
+        let batches_clone = Arc::clone(&batches);
+        let (base_url, server_handle) = spawn_mock_server(move |req, _idx| {
+            let batches = Arc::clone(&batches_clone);
+            async move {
+                let path_query = req.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("");
+                let parsed = url::Url::parse(&format!("http://localhost{path_query}")).unwrap();
+                let ids: Vec<u64> = parsed
+                    .query_pairs()
+                    .filter(|(k, _)| k == "itemid[]")
+                    .filter_map(|(_, v)| v.parse::<u64>().ok())
+                    .collect();
+                batches.lock().unwrap().push(ids.clone());
+                let payload: Vec<serde_json::Value> = ids
+                    .iter()
+                    .map(|id| {
+                        if *id == 2 {
+                            serde_json::json!({"error": "doesn't exist", "error_code": "INVALID_PARAMS"})
+                        } else {
+                            serde_json::json!({"downloads": id * 100})
+                        }
+                    })
+                    .collect();
+                (200, vec![], serde_json::to_string(&payload).unwrap())
+            }
+        })
+        .await;
+        let client = GameBananaClient::with_endpoints(
+            dir.path().join("cache.db"),
+            base_url.clone(),
+            format!("{base_url}/Core/Item/Data"),
+            Duration::from_millis(10),
+        )
+        .expect("client");
+
+        let res = client.download_counts(&[1, 2, 3, 1]).await.expect("counts");
+        assert_eq!(
+            res,
+            vec![
+                DownloadCountEntry { id: 1, download_count: 100 },
+                DownloadCountEntry { id: 3, download_count: 300 },
+            ]
+        );
+        // 1 and 3 come from the cache; only 2 (never cached) and the new 4 hit the network.
+        let res = client.download_counts(&[1, 2, 3, 4]).await.expect("counts");
+        assert_eq!(res.len(), 3);
+        {
+            let batches = batches.lock().unwrap();
+            assert_eq!(batches.len(), 2, "one request per call");
+            assert_eq!(batches[0], vec![1, 2, 3]);
+            assert_eq!(batches[1], vec![2, 4]);
+        }
         server_handle.abort();
     }
 

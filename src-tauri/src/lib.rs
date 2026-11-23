@@ -52,6 +52,7 @@ pub fn run() {
             commands::gb_list,
             commands::gb_profile,
             commands::gb_content_ratings,
+            commands::gb_download_counts,
             commands::download,
             commands::cancel_download,
             commands::update_mod,

@@ -176,6 +176,7 @@
   color: var(--fg-strong);
 }
 .card-sub { font-size: var(--text-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-stat { display: inline-block; width: 5.5rem; height: 1em; vertical-align: middle; background: var(--panel-hover); animation: pulse 1.6s var(--ease-in-out) infinite alternate; }
 .card-stats { display: flex; gap: var(--space-4); font-size: var(--text-sm); color: var(--fg); }
 
 /* Sensitive content: blurred thumb + Review (no filter transition: only transform and opacity animate) */
@@ -312,5 +313,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rail { scroll-behavior: auto; }
-  .browse .card.is-skeleton > * { animation: none; }
+  .browse .card.is-skeleton > *, .sk-stat { animation: none; }
 }

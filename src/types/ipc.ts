@@ -191,3 +191,8 @@ export interface DownloadProgress {
   source: string;
   status: DownloadStatus;
 }
+
+export interface DownloadCountEntry {
+  id: number;
+  download_count: number;
+}

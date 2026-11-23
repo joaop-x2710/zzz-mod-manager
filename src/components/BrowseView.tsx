@@ -4,6 +4,7 @@ import type { Category, ModSummary, Page, RootCategory, SortOption } from "../ty
 import {
   gbCharacters,
   gbContentRatings,
+  gbDownloadCounts,
   gbList,
   gbListFeatured,
   gbProfile,
@@ -50,6 +51,9 @@ interface Filter {
   ratings: Map<number, string[]>;
   want: (ids: number[]) => void;
   waiting: (id: number) => boolean;
+  // Real counts from profiles (listings carry none). Missing = pending, null = failed.
+  downloads: Map<number, number | null>;
+  wantDownloads: (ids: number[]) => void;
 }
 
 // The one sensitivity rule. No ratings yet (pending, failed, never fetched or empty) falls back to visibility.
@@ -112,6 +116,32 @@ function useRatings(off: Set<string>, mode: ContentMode, onLabels: (labels: Reco
   const waiting = useCallback((id: number) => inflightRef.current.has(id), []);
 
   return { ratings, want, waiting, settled };
+}
+
+// Download counts also only come from profiles. Separate from useRatings so it never touches Hide's `waiting`.
+function useDownloads() {
+  const [downloads, setDownloads] = useState<Map<number, number | null>>(() => new Map());
+  const askedRef = useRef(new Set<number>());
+
+  const wantDownloads = useCallback((ids: number[]) => {
+    const todo = [...new Set(ids)].filter((id) => !askedRef.current.has(id));
+    for (let i = 0; i < todo.length; i += 50) {
+      const chunk = todo.slice(i, i + 50);
+      for (const id of chunk) askedRef.current.add(id);
+      void gbDownloadCounts(chunk)
+        .catch(() => [])
+        .then((res) => {
+          const got = new Map(res.map((r) => [r.id, r.download_count]));
+          setDownloads((prev) => {
+            const next = new Map(prev);
+            for (const id of chunk) next.set(id, got.get(id) ?? null);
+            return next;
+          });
+        });
+    }
+  }, []);
+
+  return { downloads, wantDownloads };
 }
 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
@@ -225,6 +255,12 @@ function useFeed(
   const targetRef = useRef(0);
   // Declared before the fill effect so the ids are in flight when it checks `waiting`.
   useEffect(() => filter.want(ratedIds(feed.items)), [feed.items, filter.want]);
+  // Counts never delay the listing: not while a page loads, and not for cards Hide is still deciding on.
+  useEffect(() => {
+    if (feed.loading) return;
+    const visible = feed.items.filter((m) => !isHidden(filter, m.id, m.visibility) && !(hiding && filter.waiting(m.id)));
+    filter.wantDownloads(visible.map((m) => m.id));
+  }, [feed.items, feed.loading, filter, hiding]);
   useEffect(() => {
     if (!hiding || feed.loading || feed.done || feed.error || feed.lastBatch.length === 0) return;
     // Pending ratings count as hidden; paging on while they load would pull pages nobody sees.
@@ -260,6 +296,7 @@ export function BrowseView({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const { ratings, want, waiting, settled } = useRatings(ratingOff, contentMode, onLearnRatingLabels);
+  const { downloads, wantDownloads } = useDownloads();
   const filter = useMemo<Filter>(
     () => ({
       mode: contentMode,
@@ -269,9 +306,11 @@ export function BrowseView({
       ratings,
       want,
       waiting,
+      downloads,
+      wantDownloads,
     }),
     // `settled` makes a new filter when requests start or end, so `waiting` is read again.
-    [contentMode, revealed, ratingOff, ratings, want, waiting, settled],
+    [contentMode, revealed, ratingOff, ratings, want, waiting, settled, downloads, wantDownloads],
   );
 
   useEffect(() => {
@@ -507,6 +546,7 @@ function ByLine({ tile }: { tile: Tile }) {
 function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installed: boolean; filter: Filter; onOpen: (id: number) => void }) {
   const tile = summaryTile(mod);
   const blurred = isBlurred(filter, mod.id, mod.visibility);
+  const dl = filter.downloads.get(mod.id);
   return (
     <article className={`card${blurred ? " is-blurred" : ""}`}>
       <div className="thumb-wrap">
@@ -521,7 +561,13 @@ function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installe
       </h3>
       <p className="card-sub">{t("browse.bySubmitter", { name: mod.submitter_name || "-" })}</p>
       <p className="card-stats tabular">
-        <span>{t("browse.downloads", { count: num(mod.download_count) })}</span>
+        {dl !== null && (
+          dl === undefined ? (
+            <span className="sk-stat" role="img" aria-label={t("browse.downloadsLoading")} />
+          ) : (
+            <span>{t("browse.downloads", { count: num(dl) })}</span>
+          )
+        )}
         <span>{t("browse.likes", { count: num(mod.like_count) })}</span>
       </p>
     </article>

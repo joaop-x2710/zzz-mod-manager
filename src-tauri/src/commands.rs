@@ -15,7 +15,7 @@ use url::Url;
 use crate::download::{self, DownloadManager, GbFile, Job};
 use crate::gamebanana::{
     CHARACTER_SKINS_CATEGORY_ID, Category, GameBananaClient, GbImage, GbRemoteFile, ItemDate,
-    ModProfile, ModSummary, Page, RatingsEntry, RootCategory, Sort, TopSub,
+    DownloadCountEntry, ModProfile, ModSummary, Page, RatingsEntry, RootCategory, Sort, TopSub,
 };
 use crate::ini::conflicts::{ConflictIndex, ConflictReport};
 use crate::library::{self, ModEntry, ZmmMeta};
@@ -850,6 +850,14 @@ pub async fn gb_list(
 #[tauri::command]
 pub async fn gb_profile(state: State<'_, AppState>, mod_id: u64) -> Result<ModProfile, String> {
     state.gb.profile(mod_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gb_download_counts(
+    state: State<'_, AppState>,
+    ids: Vec<u64>,
+) -> Result<Vec<DownloadCountEntry>, String> {
+    state.gb.download_counts(&ids).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

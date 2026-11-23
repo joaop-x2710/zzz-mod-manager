@@ -223,6 +223,12 @@ pub struct FileServer {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DownloadCountEntry {
+    pub id: u64,
+    pub download_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ItemDate {
     pub mod_id: u64,
     pub profile_url: Option<String>,

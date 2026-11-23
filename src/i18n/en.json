@@ -97,6 +97,7 @@
   "browse.showAll": "Show all skins",
   "browse.bySubmitter": "by {name}",
   "browse.downloads": "{count} downloads",
+  "browse.downloadsLoading": "Loading downloads",
   "browse.likes": "{count} likes",
   "browse.charFilterLabel": "Find a character",
   "browse.charFilterPlaceholder": "Find a character",

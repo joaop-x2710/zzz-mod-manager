@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   Category,
   ConflictPolicy,
+  DownloadCountEntry,
   DownloadMode,
   LibraryModDto,
   ModProfile,
@@ -133,6 +134,10 @@ export function gbProfile(modId: number): Promise<ModProfile> {
 
 export function gbContentRatings(ids: number[]): Promise<RatingsEntry[]> {
   return invoke<RatingsEntry[]>("gb_content_ratings", { ids });
+}
+
+export function gbDownloadCounts(ids: number[]): Promise<DownloadCountEntry[]> {
+  return invoke<DownloadCountEntry[]>("gb_download_counts", { ids });
 }
 
 export function downloadMod(modId: number, fileId: number | null): Promise<number> {
