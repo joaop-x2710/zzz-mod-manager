@@ -18,8 +18,10 @@ import {
   setConflictPolicy,
   setDownloadMode,
   setModsDir,
+  syncShaderFixes,
   toggleMod,
   updateMod,
+  type ShaderFixesReport,
 } from "./api/tauri";
 import type {
   Category,
@@ -114,6 +116,14 @@ export function App() {
     setNotice({ kind: "warn", text });
   }, []);
 
+  const reportShaderFixes = useCallback((report: ShaderFixesReport) => {
+    const parts = [];
+    if (report.skipped_conflicts.length > 0)
+      parts.push(t("shaderfixes.skipped", { count: report.skipped_conflicts.length }));
+    if (report.failed.length > 0) parts.push(t("shaderfixes.failed", { count: report.failed.length }));
+    if (parts.length > 0) setNotice({ kind: "warn", text: parts.join(" ") });
+  }, []);
+
   const refreshLibrary = useCallback(async () => {
     try {
       const list = await listLibrary();
@@ -141,13 +151,13 @@ export function App() {
   // Initial bootstrap
   useEffect(() => {
     void refreshSettings();
-    void refreshLibrary();
+    void refreshLibrary().then(() => syncShaderFixes().then(reportShaderFixes, () => {}));
     void gbCharacters()
       .then((cats) => setCategories(cats))
       .catch(() => {
         // Offline or unreachable GameBanana should not block local library startup.
       });
-  }, [refreshSettings, refreshLibrary]);
+  }, [refreshSettings, refreshLibrary, reportShaderFixes]);
 
   // Backend Tauri events + window file drag-and-drop
   useEffect(() => {
@@ -155,6 +165,7 @@ export function App() {
     let unlistenImportError: (() => void) | undefined;
     let unlistenLibrary: (() => void) | undefined;
     let unlistenUpdates: (() => void) | undefined;
+    let unlistenShaderFixes: (() => void) | undefined;
     let unlistenDragDrop: (() => void) | undefined;
     let disposed = false;
 
@@ -199,6 +210,13 @@ export function App() {
       else unlistenUpdates = fn;
     });
 
+    void listen<ShaderFixesReport>("shaderfixes://report", (event) => {
+      reportShaderFixes(event.payload);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenShaderFixes = fn;
+    });
+
     void getCurrentWebview()
       .onDragDropEvent((event) => {
         const kind = event.payload.type;
@@ -234,9 +252,10 @@ export function App() {
       unlistenImportError?.();
       unlistenLibrary?.();
       unlistenUpdates?.();
+      unlistenShaderFixes?.();
       unlistenDragDrop?.();
     };
-  }, [refreshLibrary, reportError]);
+  }, [refreshLibrary, reportError, reportShaderFixes]);
 
   const installedGbIds = useMemo(() => {
     const set = new Set<number>();

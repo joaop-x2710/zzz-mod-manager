@@ -7,6 +7,7 @@
 
 pub mod character;
 pub mod import;
+pub mod shaderfixes;
 
 use serde::{Deserialize, Serialize};
 use std::fs;

@@ -58,6 +58,7 @@ pub fn run() {
             commands::cancel_download,
             commands::update_mod,
             commands::delete_mod,
+            commands::library_sync_shaderfixes,
             commands::open_mod_folder,
             commands::check_updates_now,
         ])

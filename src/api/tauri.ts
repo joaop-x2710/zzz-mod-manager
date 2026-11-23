@@ -161,6 +161,15 @@ export function deleteMod(id: string): Promise<void> {
   return invoke<void>("delete_mod", { id });
 }
 
+export interface ShaderFixesReport {
+  skipped_conflicts: string[];
+  failed: string[];
+}
+
+export function syncShaderFixes(): Promise<ShaderFixesReport> {
+  return invoke<ShaderFixesReport>("library_sync_shaderfixes");
+}
+
 export function openModFolder(id: string | null): Promise<void> {
   return invoke<void>("open_mod_folder", { id });
 }

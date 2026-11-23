@@ -157,6 +157,8 @@
   "delete.confirm": "Delete",
   "delete.deleting": "Deleting…",
   "delete.done": "Deleted {name}.",
+  "shaderfixes.skipped": "{count} shader file(s) were not installed because a different file with the same name is already in ShaderFixes.",
+  "shaderfixes.failed": "{count} shader file(s) could not be updated (is the game running?)",
   "reinstall.title": "Reinstall {title}",
   "reinstall.notice": "The installed files are replaced. Your mod settings are kept.",
   "reinstall.action": "Reinstall {count} selected",

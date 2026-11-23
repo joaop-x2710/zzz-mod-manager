@@ -406,6 +406,17 @@ pub fn toggle_mod_in_dir(
     })
 }
 
+/// Mirrors mod `ShaderFixes/` into the global folder in the background; never fails the caller.
+fn spawn_shaderfixes_sync(app: AppHandle, mods_dir: PathBuf) {
+    tauri::async_runtime::spawn_blocking(move || match library::shaderfixes::sync(&mods_dir) {
+        Ok(report) if report.needs_attention() => {
+            let _ = app.emit("shaderfixes://report", report);
+        }
+        Ok(_) => {}
+        Err(err) => eprintln!("ShaderFixes sync failed: {err}"),
+    });
+}
+
 fn resolve_mods_dir(state: &AppState) -> Result<PathBuf, String> {
     let store = state
         .settings
@@ -736,6 +747,7 @@ pub async fn toggle_mod(
     remember: Option<bool>,
 ) -> Result<ToggleOutcome, String> {
     let mods_dir = resolve_mods_dir(&state)?;
+    let sync_dir = mods_dir.clone();
     let settings = Arc::clone(&state.settings);
     let conflicts = Arc::clone(&state.conflicts);
     let remote_dates = Arc::clone(&state.remote_dates);
@@ -766,6 +778,7 @@ pub async fn toggle_mod(
     .map_err(|e| format!("toggle_mod task failed: {e}"))??;
 
     if matches!(outcome, ToggleOutcome::Toggled { .. }) {
+        spawn_shaderfixes_sync(app.clone(), sync_dir);
         let _ = app.emit("library://changed", ());
     }
     Ok(outcome)
@@ -821,7 +834,8 @@ pub async fn import_paths(
     paths: Vec<String>,
 ) -> Result<Vec<LibraryModDto>, String> {
     let mods_dir = resolve_mods_dir(&state)?;
-    let imported_entries = tokio::task::spawn_blocking(move || {
+    let sync_dir = mods_dir.clone();
+    let imported = tokio::task::spawn_blocking(move || {
         let mut out = Vec::with_capacity(paths.len());
         for raw in paths {
             let entry = library::import::import_archive_or_dir(&mods_dir, Path::new(&raw), None, None)
@@ -830,8 +844,10 @@ pub async fn import_paths(
         }
         Ok::<_, String>(out)
     })
-    .await
-    .map_err(|e| format!("import task failed: {e}"))??;
+    .await;
+    // Earlier paths may have been imported even when a later one failed
+    spawn_shaderfixes_sync(app.clone(), sync_dir);
+    let imported_entries = imported.map_err(|e| format!("import task failed: {e}"))??;
 
     let remote_dates = state
         .remote_dates
@@ -1010,6 +1026,7 @@ pub async fn download(
 
             match imported {
                 Ok(Ok(entry)) => {
+                    spawn_shaderfixes_sync(app.clone(), mods_dir.clone());
                     if entry.preview_path.is_none()
                         && let Some(preview_url) = profile.preview_urls.first()
                     {
@@ -1142,6 +1159,7 @@ pub async fn update_mod(
     let _ = tokio::fs::remove_file(&archive_path).await;
     let _ = tokio::fs::remove_dir_all(&staging_dir).await;
     let mut updated_entry = updated_res?.map_err(|e| e.to_string())?;
+    spawn_shaderfixes_sync(app.clone(), mods_dir.clone());
 
     if updated_entry.preview_path.is_none()
         && let Some(preview_url) = profile.preview_urls.first()
@@ -1201,11 +1219,32 @@ pub async fn delete_mod(
     id: String,
 ) -> Result<(), String> {
     let mods_dir = resolve_mods_dir(&state)?;
+    let sync_dir = mods_dir.clone();
     tokio::task::spawn_blocking(move || delete_mod_in_dir(&mods_dir, &id))
         .await
         .map_err(|e| format!("delete_mod task failed: {e}"))??;
+    spawn_shaderfixes_sync(app.clone(), sync_dir);
     let _ = app.emit("library://changed", ());
     Ok(())
+}
+
+/// Startup sync, called once by the frontend after the first library load. Returns the report
+/// instead of emitting it so the warning cannot race the event listener registration.
+#[tauri::command]
+pub async fn library_sync_shaderfixes(
+    state: State<'_, AppState>,
+) -> Result<library::shaderfixes::SyncReport, String> {
+    let Ok(mods_dir) = resolve_mods_dir(&state) else {
+        return Ok(Default::default());
+    };
+    tokio::task::spawn_blocking(move || {
+        library::shaderfixes::sync(&mods_dir).unwrap_or_else(|err| {
+            eprintln!("ShaderFixes sync failed: {err}");
+            Default::default()
+        })
+    })
+    .await
+    .map_err(|e| format!("shaderfixes task failed: {e}"))
 }
 
 #[tauri::command]
