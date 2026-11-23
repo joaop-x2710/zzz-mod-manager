@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { t } from "../i18n";
 import { Thumb } from "./Thumb";
+import { FileChecklist } from "./FileChecklist";
 import type { ModProfile } from "../types/ipc";
-import { formatBytes, formatEpochDate, sanitizeHtmlToText } from "../utils/format";
+import { sanitizeHtmlToText } from "../utils/format";
 
 interface ProfileModalProps {
   modId: number | null;
@@ -149,40 +150,22 @@ export function ProfileModal({
               {profile.files.length === 0 ? (
                 <p className="empty-copy">{t("profile.noFiles")}</p>
               ) : (
-                <div className="profile-files-list">
-                  {profile.files.map((file) => {
-                    const isQueued = queuedFileIds.has(file.id);
-                    const disabled = !modsDirExists || isQueued;
-                    return (
-                      <div key={file.id} className="profile-file-row">
-                        <div className="profile-file-info">
-                          <div className="profile-file-name">{file.name}</div>
-                          <div className="profile-file-meta tabular">
-                            <span>{formatBytes(file.size)}</span>
-                            <span>{formatEpochDate(file.date_added)}</span>
-                            {file.md5 && (
-                              <span className="mono-cell">
-                                {t("profile.md5", { hash: file.md5 })}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          disabled={disabled}
-                          aria-disabled={disabled ? "true" : undefined}
-                          onClick={() => {
-                            setQueuedFileIds((prev) => new Set(prev).add(file.id));
-                            onDownload(profile.id, file.id, file.name);
-                          }}
-                        >
-                          {isQueued ? t("profile.downloading") : t("profile.download")}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+                <FileChecklist
+                  key={profile.id}
+                  files={profile.files}
+                  preselectedIds={profile.files.length === 1 ? [profile.files[0].id] : []}
+                  actionLabel={(count) => t("profile.downloadSelected", { count })}
+                  disabled={!modsDirExists}
+                  lockedIds={queuedFileIds}
+                  tagFor={(file) => (queuedFileIds.has(file.id) ? t("profile.downloading") : null)}
+                  onConfirm={(ids) => {
+                    setQueuedFileIds((prev) => new Set([...prev, ...ids]));
+                    for (const id of ids) {
+                      const file = profile.files.find((f) => f.id === id);
+                      if (file) onDownload(profile.id, file.id, file.name);
+                    }
+                  }}
+                />
               )}
             </div>
           </div>

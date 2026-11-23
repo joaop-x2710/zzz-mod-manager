@@ -15,6 +15,8 @@ interface LibraryViewProps {
   onAssignCharacter: (modId: string, character: string, characterId: number | null) => void;
   onUpdateMod: (modId: string) => void;
   onOpenModFolder: (modId: string) => void;
+  onDeleteMod: (mod: LibraryModDto) => void;
+  onReinstallMod: (mod: LibraryModDto) => void;
   onImportArchives: () => void;
   onImportFolders: () => void;
   onGoBrowse: () => void;
@@ -181,6 +183,8 @@ export function LibraryView({
   onAssignCharacter,
   onUpdateMod,
   onOpenModFolder,
+  onDeleteMod,
+  onReinstallMod,
   onImportArchives,
   onImportFolders,
   onGoBrowse,
@@ -551,6 +555,25 @@ export function LibraryView({
                 onClick={() => onOpenModFolder(selectedMod.id)}
               >
                 {t("library.openFolder")}
+              </button>
+
+              <button
+                type="button"
+                className="action-btn"
+                onClick={() => onReinstallMod(selectedMod)}
+                disabled={!selectedMod.meta?.gb_id || busyUpdateIds.has(selectedMod.id)}
+                title={selectedMod.meta?.gb_id ? undefined : t("library.reinstallNoGb")}
+              >
+                {busyUpdateIds.has(selectedMod.id) ? t("library.updating") : t("library.reinstall")}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => onDeleteMod(selectedMod)}
+                disabled={busyToggleIds.has(selectedMod.id) || busyUpdateIds.has(selectedMod.id)}
+              >
+                {t("library.deleteMod")}
               </button>
             </div>
 

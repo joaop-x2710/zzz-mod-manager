@@ -7,6 +7,7 @@ import {
   assignCharacter,
   cancelDownload,
   checkUpdatesNow,
+  deleteMod,
   downloadMod,
   gbCharacters,
   gbProfile,
@@ -46,6 +47,8 @@ import { BrowseView } from "./components/BrowseView";
 import { ProfileModal } from "./components/ProfileModal";
 import { ConflictModal, type PendingConflictState } from "./components/ConflictModal";
 import { SettingsView } from "./components/SettingsView";
+import { DeleteModModal } from "./components/DeleteModModal";
+import { ReinstallModal } from "./components/ReinstallModal";
 
 interface Notice {
   kind: "warn" | "info";
@@ -78,6 +81,10 @@ export function App() {
   const [busyUpdateIds, setBusyUpdateIds] = useState<Set<string>>(new Set());
   const [pendingConflict, setPendingConflict] = useState<PendingConflictState | null>(null);
   const [resolvingConflict, setResolvingConflict] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<LibraryModDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [reinstallTarget, setReinstallTarget] = useState<LibraryModDto | null>(null);
 
   const [profileModId, setProfileModId] = useState<number | null>(null);
   const [profileData, setProfileData] = useState<ModProfile | null>(null);
@@ -401,10 +408,10 @@ export function App() {
     }
   };
 
-  const handleUpdateMod = async (modId: string) => {
+  const handleUpdateMod = async (modId: string, fileId: number | null = null) => {
     setBusyUpdateIds((prev) => new Set(prev).add(modId));
     try {
-      const updated = await updateMod(modId);
+      const updated = await updateMod(modId, fileId);
       if (selectedModId === modId) {
         setSelectedModId(updated.id);
       }
@@ -454,6 +461,37 @@ export function App() {
       await downloadMod(modId, fileId);
     } catch (err) {
       reportError(formatError(err));
+    }
+  };
+
+  const handleDeleteMod = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteMod(target.id);
+      if (selectedModId === target.id) setSelectedModId(null);
+      setDeleteTarget(null);
+      setNotice({ kind: "info", text: t("delete.done", { name: target.meta?.title || target.display_name }) });
+    } catch (err) {
+      setDeleteError(formatError(err));
+    } finally {
+      setDeleting(false);
+      // A partial remove_dir_all still changes the folder
+      await refreshLibrary();
+    }
+  };
+
+  // The installed file is replaced in place; any other picked file becomes a new mod
+  const handleReinstall = (mod: LibraryModDto, profile: ModProfile, fileIds: number[]) => {
+    setReinstallTarget(null);
+    for (const id of fileIds) {
+      if (id === mod.meta?.file_id) {
+        void handleUpdateMod(mod.id, id);
+      } else {
+        void handleDownload(profile.id, id, profile.files.find((f) => f.id === id)?.name ?? "");
+      }
     }
   };
 
@@ -571,6 +609,11 @@ export function App() {
             onAssignCharacter={handleAssignCharacter}
             onUpdateMod={handleUpdateMod}
             onOpenModFolder={(id) => handleOpenModsFolder(id)}
+            onDeleteMod={(mod) => {
+              setDeleteError(null);
+              setDeleteTarget(mod);
+            }}
+            onReinstallMod={setReinstallTarget}
             onImportArchives={handleImportArchives}
             onImportFolders={handleImportFolders}
             onGoBrowse={() => setActiveTab("browse")}
@@ -625,6 +668,21 @@ export function App() {
         busy={resolvingConflict}
         onResolve={handleResolveConflict}
         onCancel={() => setPendingConflict(null)}
+      />
+
+      <DeleteModModal
+        mod={deleteTarget}
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleDeleteMod}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <ReinstallModal
+        mod={reinstallTarget}
+        modsDirExists={settings.mods_dir_exists}
+        onConfirm={handleReinstall}
+        onCancel={() => setReinstallTarget(null)}
       />
 
       {windowDropActive && (
