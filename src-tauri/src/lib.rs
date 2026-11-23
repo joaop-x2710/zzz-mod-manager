@@ -56,6 +56,7 @@ pub fn run() {
             commands::download,
             commands::cancel_download,
             commands::update_mod,
+            commands::delete_mod,
             commands::open_mod_folder,
             commands::check_updates_now,
         ])

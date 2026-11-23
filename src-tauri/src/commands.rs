@@ -473,6 +473,56 @@ fn build_meta_from_profile(
     }
 }
 
+/// Picks the file `update_mod` installs: the requested `file_id` (reinstall, no update needed),
+/// else the pending update, the same upload by base name, or the first file.
+fn pick_update_target(
+    meta: &ZmmMeta,
+    item: &ItemDate,
+    file_id: Option<u64>,
+) -> Result<GbRemoteFile, String> {
+    if let Some(fid) = file_id {
+        return item
+            .files
+            .iter()
+            .find(|f| f.id == fid)
+            .cloned()
+            .ok_or_else(|| format!("File {fid} not found on mod {}", item.mod_id));
+    }
+    updates::check_mod_update(meta, item)
+        .or_else(|| {
+            meta.file_name.as_deref().and_then(|name| {
+                let base = updates::upload_base_name(name);
+                item.files
+                    .iter()
+                    .find(|f| updates::upload_base_name(&f.name) == base)
+                    .cloned()
+            })
+        })
+        .or_else(|| item.files.first().cloned())
+        .ok_or_else(|| format!("GameBanana mod {} has no downloadable files", item.mod_id))
+}
+
+/// Permanently removes a scanned mod folder, refusing anything that resolves outside `mods_dir`.
+pub fn delete_mod_in_dir(mods_dir: &Path, id: &str) -> Result<(), String> {
+    let (path, _) = library::resolve_mod_path(mods_dir, id).map_err(|e| e.to_string())?;
+    // Only ids the scanner lists, so a bare group folder name cannot wipe the whole group
+    let normalized = id.replace('\\', "/");
+    let listed = library::scan(mods_dir)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .any(|e| e.id == normalized);
+    if !listed {
+        return Err(format!("Mod not found: {id}"));
+    }
+    let root = mods_dir.canonicalize().map_err(|e| e.to_string())?;
+    let target = path.canonicalize().map_err(|e| e.to_string())?;
+    if target == root || !target.starts_with(&root) {
+        return Err(format!("Refusing to delete a folder outside the mods directory: {id}"));
+    }
+    // Non-canonical path: a top-level link is removed, never the folder it points to
+    fs::remove_dir_all(&path).map_err(|e| e.to_string())
+}
+
 const MAX_PREVIEW_BYTES: usize = 15 * 1024 * 1024;
 const MAX_PREVIEW_REDIRECTS: usize = 5;
 
@@ -988,6 +1038,7 @@ pub async fn update_mod(
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
+    file_id: Option<u64>,
 ) -> Result<LibraryModDto, String> {
     let mods_dir = resolve_mods_dir(&state)?;
     let download_mode = {
@@ -1024,19 +1075,7 @@ pub async fn update_mod(
         files: profile.files.clone(),
     };
 
-    let target_file = updates::check_mod_update(existing_meta, &item_date)
-        .or_else(|| {
-            existing_meta.file_name.as_deref().and_then(|name| {
-                let base = updates::upload_base_name(name);
-                profile
-                    .files
-                    .iter()
-                    .find(|f| updates::upload_base_name(&f.name) == base)
-                    .cloned()
-            })
-        })
-        .or_else(|| profile.files.first().cloned())
-        .ok_or_else(|| format!("GameBanana mod {gb_id} has no downloadable files"))?;
+    let target_file = pick_update_target(existing_meta, &item_date, file_id)?;
 
     let (std_urls, mirror_urls) = build_download_urls(&state.gb, &target_file).await;
     let staging_dir = state
@@ -1129,6 +1168,20 @@ pub async fn update_mod(
     })
     .await
     .map_err(|e| format!("update_mod scan task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn delete_mod(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+) -> Result<(), String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    tokio::task::spawn_blocking(move || delete_mod_in_dir(&mods_dir, &id))
+        .await
+        .map_err(|e| format!("delete_mod task failed: {e}"))??;
+    let _ = app.emit("library://changed", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -1252,6 +1305,61 @@ mod tests {
 
         assert!(mods_dir.join("DISABLED_Ellen_Active").is_dir());
         assert!(mods_dir.join("Ellen_New").is_dir());
+    }
+
+    #[test]
+    fn delete_mod_in_dir_removes_folder_and_refuses_bad_ids() {
+        let tmp = TempDir::new().expect("tempdir");
+        let mods_dir = tmp.path().join("Mods");
+        write_mod(&mods_dir, "DISABLED_Ellen", "[Constants]\n");
+        write_mod(&mods_dir, "Group/Ellen_A", "[Constants]\n");
+        fs::create_dir_all(tmp.path().join("Outside")).expect("outside");
+
+        delete_mod_in_dir(&mods_dir, "DISABLED_Ellen").expect("delete disabled mod");
+        assert!(!mods_dir.join("DISABLED_Ellen").exists());
+
+        assert!(delete_mod_in_dir(&mods_dir, "../Outside").is_err());
+        assert!(delete_mod_in_dir(&mods_dir, "").is_err());
+        assert!(tmp.path().join("Outside").is_dir());
+        // Group folder itself is not a mod id
+        assert!(delete_mod_in_dir(&mods_dir, "Group").is_err());
+        assert!(mods_dir.join("Group/Ellen_A").is_dir());
+
+        let err = delete_mod_in_dir(&mods_dir, "Missing").expect_err("missing mod");
+        assert!(err.contains("Mod not found"), "{err}");
+
+        delete_mod_in_dir(&mods_dir, "Group/Ellen_A").expect("delete grouped mod");
+        assert!(!mods_dir.join("Group/Ellen_A").exists());
+    }
+
+    #[test]
+    fn pick_update_target_honors_file_id_and_keeps_fallbacks() {
+        let file = |id: u64, name: &str| GbRemoteFile {
+            id,
+            name: name.to_string(),
+            size: 1,
+            download_url: String::new(),
+            md5: None,
+            date_added: 10,
+            description: None,
+            download_count: None,
+        };
+        let item = ItemDate {
+            mod_id: 7,
+            profile_url: None,
+            mdate: 10,
+            files: vec![file(1, "addon.zip"), file(2, "ellen_v1.zip")],
+        };
+        // No update pending (mdate == source_mdate), file_id still wins
+        let meta = ZmmMeta {
+            file_id: Some(2),
+            file_name: Some("ellen_v1.zip".to_string()),
+            source_mdate: Some(10),
+            ..Default::default()
+        };
+        assert_eq!(pick_update_target(&meta, &item, Some(1)).expect("by id").id, 1);
+        assert!(pick_update_target(&meta, &item, Some(99)).is_err());
+        assert_eq!(pick_update_target(&meta, &item, None).expect("by name").id, 2);
     }
 
     #[test]

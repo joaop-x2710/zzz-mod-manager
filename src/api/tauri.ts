@@ -148,8 +148,12 @@ export function cancelDownload(jobId: number): Promise<void> {
   return invoke<void>("cancel_download", { jobId });
 }
 
-export function updateMod(id: string): Promise<LibraryModDto> {
-  return invoke<LibraryModDto>("update_mod", { id });
+export function updateMod(id: string, fileId: number | null = null): Promise<LibraryModDto> {
+  return invoke<LibraryModDto>("update_mod", { id, fileId });
+}
+
+export function deleteMod(id: string): Promise<void> {
+  return invoke<void>("delete_mod", { id });
 }
 
 export function openModFolder(id: string | null): Promise<void> {
