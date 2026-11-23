@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
@@ -408,12 +408,16 @@ pub fn toggle_mod_in_dir(
 
 /// Mirrors mod `ShaderFixes/` into the global folder in the background; never fails the caller.
 fn spawn_shaderfixes_sync(app: AppHandle, mods_dir: PathBuf) {
-    tauri::async_runtime::spawn_blocking(move || match library::shaderfixes::sync(&mods_dir) {
-        Ok(report) if report.needs_attention() => {
-            let _ = app.emit("shaderfixes://report", report);
+    tauri::async_runtime::spawn_blocking(move || {
+        let log_dir = app.state::<AppState>().app_data_dir.clone();
+        match library::shaderfixes::sync_and_report_changes(&mods_dir) {
+            Ok(Some(report)) => {
+                crate::applog::log_line(&log_dir, "WARN", &format!("ShaderFixes sync: {report:?}"));
+                let _ = app.emit("shaderfixes://report", report);
+            }
+            Ok(None) => {}
+            Err(err) => crate::applog::log_line(&log_dir, "ERROR", &format!("ShaderFixes sync failed: {err}")),
         }
-        Ok(_) => {}
-        Err(err) => eprintln!("ShaderFixes sync failed: {err}"),
     });
 }
 
@@ -1237,11 +1241,17 @@ pub async fn library_sync_shaderfixes(
     let Ok(mods_dir) = resolve_mods_dir(&state) else {
         return Ok(Default::default());
     };
-    tokio::task::spawn_blocking(move || {
-        library::shaderfixes::sync(&mods_dir).unwrap_or_else(|err| {
-            eprintln!("ShaderFixes sync failed: {err}");
+    let log_dir = state.app_data_dir.clone();
+    tokio::task::spawn_blocking(move || match library::shaderfixes::sync_and_report_changes(&mods_dir) {
+        Ok(Some(report)) => {
+            crate::applog::log_line(&log_dir, "WARN", &format!("ShaderFixes sync: {report:?}"));
+            report
+        }
+        Ok(None) => Default::default(),
+        Err(err) => {
+            crate::applog::log_line(&log_dir, "ERROR", &format!("ShaderFixes sync failed: {err}"));
             Default::default()
-        })
+        }
     })
     .await
     .map_err(|e| format!("shaderfixes task failed: {e}"))
