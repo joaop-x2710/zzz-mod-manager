@@ -104,8 +104,14 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
   const panelRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const rightRef = useRef<HTMLDivElement>(null);
+  const swapTimer = useRef(0);
+  const ghosts = useRef<HTMLElement[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [choice, setChoice] = useState<ConflictPolicy>("Replace");
+  const [animating, setAnimating] = useState(false);
+  const locked = busy || animating;
   const titleId = useId();
   const subId = useId();
   const labelLId = useId();
@@ -132,12 +138,24 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
     if (busy) panelRef.current?.focus();
   }, [busy]);
 
+  // Swap ghosts stay in place until the parent finishes; drop them if the modal is still open after
+  useEffect(() => {
+    if (busy) return;
+    window.clearTimeout(swapTimer.current);
+    setAnimating(false);
+    ghosts.current.forEach((g) => g.remove());
+    ghosts.current = [];
+    panelRef.current?.querySelectorAll<HTMLElement>(".cx-card").forEach((c) => (c.style.visibility = ""));
+  }, [busy, pending]);
+
+  useEffect(() => () => window.clearTimeout(swapTimer.current), []);
+
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        if (!busy) onCancel();
+        if (!locked) onCancel();
         return;
       }
       const panel = panelRef.current;
@@ -160,7 +178,7 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [open, busy, onCancel]);
+  }, [open, locked, onCancel]);
 
   if (!pending) return null;
 
@@ -172,20 +190,73 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
     setChoice(policy);
     onResolve(policy, false);
   };
-  const swap = () => resolve("Replace");
+  // FLIP swap: clones of the first visible stack card and the new card fly to each other's
+  // place (fixed ghosts, so the scrolling stack does not clip them), then the real swap runs
+  const swap = () => {
+    const stack = stackRef.current;
+    const backdrop = backdropRef.current;
+    const right = rightRef.current?.querySelector<HTMLElement>(".cx-card");
+    const top = stack?.getBoundingClientRect().top ?? 0;
+    const from = stack
+      ? [...stack.querySelectorAll<HTMLElement>(".cx-card")].find((c) => c.getBoundingClientRect().bottom > top + 1)
+      : undefined;
+    if (!backdrop || !right || !from || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      resolve("Replace");
+      return;
+    }
+    setChoice("Replace");
+    setAnimating(true);
+    panelRef.current?.focus();
+    const a = from.getBoundingClientRect();
+    const b = right.getBoundingClientRect();
+    const easing = getComputedStyle(from).getPropertyValue("--ease-in-out").trim() || "ease-in-out";
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(swapTimer.current);
+      onResolve("Replace", false);
+    };
+    const fly = (card: HTMLElement, r: DOMRect, dx: number, dy: number) => {
+      const g = card.cloneNode(true) as HTMLElement;
+      g.removeAttribute("role");
+      g.setAttribute("aria-hidden", "true");
+      Object.assign(g.style, {
+        position: "fixed",
+        left: `${r.left}px`,
+        top: `${r.top}px`,
+        width: `${r.width}px`,
+        margin: "0",
+        zIndex: "1",
+        pointerEvents: "none",
+        borderColor: getComputedStyle(card).borderColor,
+      });
+      backdrop.append(g);
+      ghosts.current.push(g);
+      card.style.visibility = "hidden";
+      return g.animate(
+        [{ transform: "none" }, { opacity: 0.7, offset: 0.5 }, { transform: `translate(${dx}px, ${dy}px)` }],
+        { duration: 500, easing, fill: "forwards" },
+      );
+    };
+    fly(from, a, b.left - a.left, b.top - a.top);
+    fly(right, b, a.left - b.left, a.top - b.top).onfinish = done;
+    swapTimer.current = window.setTimeout(done, 700);
+  };
   const spinner = <span className="cx-spin" aria-hidden="true" />;
   const swapping = busy && choice === "Replace";
 
   return (
     <div
+      ref={backdropRef}
       className="modal-backdrop cx-backdrop"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onCancel();
+        if (e.target === e.currentTarget && !locked) onCancel();
       }}
     >
       <div
         ref={panelRef}
-        className="cx"
+        className={`cx${animating ? " is-swapping" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -240,12 +311,12 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
             type="button"
             className="btn cx-swap"
             onClick={swap}
-            disabled={busy}
+            disabled={locked}
             aria-label={t("conflict.swap")}
           >
             <SwapIcon />
           </button>
-          <div className="cx-right" role="list" aria-labelledby={labelRId}>
+          <div ref={rightRef} className="cx-right" role="list" aria-labelledby={labelRId}>
             <ModCard
               id={pending.modId}
               mod={target}
@@ -257,7 +328,7 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
         </div>
 
         <footer className="cx-foot">
-          <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>
+          <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel} disabled={locked}>
             {t("conflict.cancel")}
           </button>
           <span className="spacer" />
@@ -265,7 +336,7 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
             type="button"
             className="btn cx-keep"
             onClick={() => resolve("KeepBoth")}
-            disabled={busy}
+            disabled={locked}
           >
             {busy && !swapping ? (
               spinner
@@ -277,7 +348,7 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
             )}
             {t("conflict.keepBoth")}
           </button>
-          <button type="button" className="btn-primary" onClick={swap} disabled={busy}>
+          <button type="button" className="btn-primary" onClick={swap} disabled={locked}>
             {swapping ? spinner : <SwapIcon />}
             <span>{t(swapping ? "conflict.swapping" : "conflict.swap")}</span>
           </button>

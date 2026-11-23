@@ -179,6 +179,12 @@
   color: var(--accent);
 }
 .cx-swap:hover:not(:disabled) { border-color: var(--accent); }
+/* Swap animation: the moving cards are fixed ghosts (see ConflictModal), the rest of the stack fades */
+@media (prefers-reduced-motion: no-preference) {
+  .cx-swap .icon, .cx-stack .cx-card { transition: transform 500ms var(--ease-in-out), opacity 250ms var(--ease-in-out); }
+}
+.is-swapping .cx-swap .icon { transform: rotate(180deg); }
+.is-swapping .cx-stack .cx-card { opacity: 0; }
 
 .cx-card {
   display: grid;
