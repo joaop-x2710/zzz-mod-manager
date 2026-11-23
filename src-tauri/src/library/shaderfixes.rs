@@ -14,7 +14,9 @@ const SHADERFIXES_DIR: &str = "ShaderFixes";
 const MANIFEST_NAME: &str = ".zmm-shaderfixes.json";
 
 // Toggles, imports and finished downloads can sync at the same time; the manifest needs one writer.
-static SYNC_LOCK: Mutex<()> = Mutex::new(());
+// Holds the last report returned by `sync_and_report_changes` in this session, lists sorted.
+static SYNC_LOCK: Mutex<SyncReport> =
+    Mutex::new(SyncReport { skipped_conflicts: Vec::new(), failed: Vec::new() });
 
 #[derive(Debug, Default, Clone, Serialize, PartialEq, Eq)]
 pub struct SyncReport {
@@ -101,10 +103,28 @@ fn prune_empty_dirs(file: &Path, global: &Path) {
     }
 }
 
+/// Returns the report only when it needs attention and differs from the last one seen, so a
+/// persistent conflict warns once. An empty report resets the memory.
+fn take_if_changed(last: &mut SyncReport, mut report: SyncReport) -> Option<SyncReport> {
+    report.skipped_conflicts.sort();
+    report.failed.sort();
+    if report == *last {
+        return None;
+    }
+    *last = report.clone();
+    report.needs_attention().then_some(report)
+}
+
+/// Syncs and returns the report only when the user has not been told about it yet this session.
+pub fn sync_and_report_changes(mods_dir: &Path) -> Result<Option<SyncReport>, LibraryError> {
+    let mut last = SYNC_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    Ok(take_if_changed(&mut last, sync(mods_dir)?))
+}
+
 /// Brings the global `ShaderFixes` (sibling of `mods_dir`) in line with the enabled mods.
 /// Does nothing when `mods_dir` is not inside a ZZMI folder (no `d3dx.ini` or `ShaderFixes`).
-pub fn sync(mods_dir: &Path) -> Result<SyncReport, LibraryError> {
-    let _guard = SYNC_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+/// Callers must hold `SYNC_LOCK`.
+fn sync(mods_dir: &Path) -> Result<SyncReport, LibraryError> {
     let mut report = SyncReport::default();
     let Some(root) = mods_dir.parent() else {
         return Ok(report);
@@ -137,6 +157,24 @@ pub fn sync(mods_dir: &Path) -> Result<SyncReport, LibraryError> {
     let old = read_manifest(&manifest_path);
     let mut owned: BTreeSet<String> = old.iter().filter(|r| is_safe_manifest_path(r)).cloned().collect();
 
+    // Persist the intent before copying, so a crash or a failed final write never orphans a copy.
+    // Listing a file that never got copied is harmless.
+    let mut on_disk = old;
+    let intent: BTreeSet<String> = owned
+        .iter()
+        .cloned()
+        .chain(desired.keys().filter(|rel| {
+            fs::symlink_metadata(global.join(rel)).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        }).cloned())
+        .collect();
+    if intent != on_disk {
+        if write_manifest_atomic(&manifest_path, intent.clone()).is_err() {
+            report.failed.push(MANIFEST_NAME.to_string());
+            return Ok(report);
+        }
+        on_disk = intent.clone();
+    }
+
     for (rel, src) in &desired {
         let dest = global.join(rel);
         let Some(parent) = dest.parent() else {
@@ -147,7 +185,8 @@ pub fn sync(mods_dir: &Path) -> Result<SyncReport, LibraryError> {
             continue;
         }
         match fs::symlink_metadata(&dest) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
+            // Missing from the intent only if it vanished since the check; the next sync picks it up
+            Err(e) if e.kind() == ErrorKind::NotFound && intent.contains(rel) => {
                 // Recorded before copying so a partial copy is still ours to fix or remove
                 owned.insert(rel.clone());
                 if fs::copy(src, &dest).is_err() {
@@ -190,8 +229,9 @@ pub fn sync(mods_dir: &Path) -> Result<SyncReport, LibraryError> {
         }
     }
 
-    if owned != old {
-        write_manifest_atomic(&manifest_path, owned)?;
+    // On failure the intent manifest stays, a safe superset of what is installed
+    if owned != on_disk && write_manifest_atomic(&manifest_path, owned).is_err() {
+        report.failed.push(MANIFEST_NAME.to_string());
     }
     Ok(report)
 }
@@ -315,6 +355,31 @@ mod tests {
         sync(&mods).expect("sync");
         assert!(victim.is_file());
         assert!(manifest(&global).is_empty());
+    }
+
+    #[test]
+    fn unwritable_manifest_aborts_before_copying() {
+        let (_tmp, mods, global) = zzmi();
+        fs::create_dir(global.join(MANIFEST_NAME)).expect("dir in place of manifest");
+        shader_mod(&mods, "M", &[(SHADER, "a")]);
+
+        let report = sync(&mods).expect("sync");
+        assert_eq!(report.failed, vec![MANIFEST_NAME.to_string()]);
+        assert!(!global.join(SHADER).exists());
+    }
+
+    #[test]
+    fn same_problems_are_reported_once_until_they_clear() {
+        let report = |conflicts: &[&str], failed: &[&str]| SyncReport {
+            skipped_conflicts: conflicts.iter().map(|s| s.to_string()).collect(),
+            failed: failed.iter().map(|s| s.to_string()).collect(),
+        };
+        let mut last = SyncReport::default();
+        assert!(take_if_changed(&mut last, report(&["b", "a"], &[])).is_some());
+        assert!(take_if_changed(&mut last, report(&["a", "b"], &[])).is_none());
+        assert!(take_if_changed(&mut last, report(&["a", "b"], &["locked"])).is_some());
+        assert!(take_if_changed(&mut last, report(&[], &[])).is_none());
+        assert!(take_if_changed(&mut last, report(&["a", "b"], &[])).is_some());
     }
 
     #[test]

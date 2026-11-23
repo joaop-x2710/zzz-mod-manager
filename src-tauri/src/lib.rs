@@ -1,3 +1,4 @@
+pub mod applog;
 pub mod commands;
 pub mod download;
 pub mod gamebanana;
