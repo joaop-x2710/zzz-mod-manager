@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { t } from "../i18n";
 import type { Category, ModSummary, Page, RootCategory, SortOption } from "../types/ipc";
 import {
@@ -60,10 +60,11 @@ interface Filter {
   ratings: Map<number, string[]>;
   want: (ids: number[]) => void;
   waiting: (id: number) => boolean;
-  // Real counts from profiles (listings carry none). Missing = pending, null = failed.
-  downloads: Map<number, number | null>;
   wantDownloads: (ids: number[]) => void;
 }
+// Real counts from profiles (listings carry none). Missing = pending, null = failed.
+// Kept out of Filter so a count landing does not re-run every filter effect.
+type Downloads = Map<number, number | null>;
 
 // The one sensitivity rule. No ratings yet (pending, failed, never fetched or empty) falls back to visibility.
 function isSensitive(f: Filter, id: number, visibility: string): boolean {
@@ -314,20 +315,20 @@ export function BrowseView({
 
   const { ratings, want, waiting, settled } = useRatings(ratingOff, contentMode, onLearnRatingLabels);
   const { downloads, wantDownloads } = useDownloads();
+  const reveal = useCallback((id: number) => setRevealed((prev) => new Set(prev).add(id)), []);
   const filter = useMemo<Filter>(
     () => ({
       mode: contentMode,
       revealed,
-      reveal: (id) => setRevealed((prev) => new Set(prev).add(id)),
+      reveal,
       off: ratingOff,
       ratings,
       want,
       waiting,
-      downloads,
       wantDownloads,
     }),
     // `settled` makes a new filter when requests start or end, so `waiting` is read again.
-    [contentMode, revealed, ratingOff, ratings, want, waiting, settled, downloads, wantDownloads],
+    [contentMode, revealed, reveal, ratingOff, ratings, want, waiting, settled, wantDownloads],
   );
 
   useEffect(() => {
@@ -422,6 +423,7 @@ export function BrowseView({
             <Home
               scrollRef={scrollRef}
               filter={filter}
+              downloads={downloads}
               installedGbIds={installedGbIds}
               onOpen={onOpenProfile}
               onBrowseAll={() => openView("all", "MostLiked")}
@@ -435,6 +437,7 @@ export function BrowseView({
               search={searchApplied}
               searchDraft={searchDraft}
               filter={filter}
+              downloads={downloads}
               installedGbIds={installedGbIds}
               onOpen={onOpenProfile}
               onSort={setSort}
@@ -527,19 +530,22 @@ function CharIcon({ src }: { src: string }) {
   );
 }
 
+// Cards get plain values, not the Filter, so memo skips them when another card's state changes.
 interface TileProps {
   tile: Tile;
-  filter: Filter;
+  blurred: boolean;
+  dl: number | null | undefined;
+  onReveal: (id: number) => void;
   onOpen: (id: number) => void;
 }
 
-function ReviewButton({ tile, filter }: { tile: Tile; filter: Filter }) {
+function ReviewButton({ id, name, onReveal }: { id: number; name: string; onReveal: (id: number) => void }) {
   return (
     <button
       type="button"
       className="btn review-btn"
-      aria-label={t("content.reviewLabel", { name: tile.name })}
-      onClick={() => filter.reveal(tile.id)}
+      aria-label={t("content.reviewLabel", { name })}
+      onClick={() => onReveal(id)}
     >
       {t("content.review")}
     </button>
@@ -558,8 +564,7 @@ function Likes({ count }: { count: number }) {
 }
 
 // Pending = skeleton, failed = nothing.
-function Downloads({ id, filter }: { id: number; filter: Filter }) {
-  const dl = filter.downloads.get(id);
+function DownloadCount({ dl }: { dl: number | null | undefined }) {
   if (dl === null) return null;
   return dl === undefined ? (
     <span className="sk-stat" role="img" aria-label={t("browse.downloadsLoading")} />
@@ -568,24 +573,29 @@ function Downloads({ id, filter }: { id: number; filter: Filter }) {
   );
 }
 
-function ByLine({ tile, filter }: { tile: Tile; filter: Filter }) {
+function ByLine({ tile, dl }: { tile: Tile; dl: number | null | undefined }) {
   return (
     <p className="by-line">
       <span>{t("browse.bySubmitter", { name: tile.submitter || "-" })}</span>
-      <Downloads id={tile.id} filter={filter} />
+      <DownloadCount dl={dl} />
       <Likes count={tile.likes} />
     </p>
   );
 }
 
-function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installed: boolean; filter: Filter; onOpen: (id: number) => void }) {
-  const tile = summaryTile(mod);
-  const blurred = isBlurred(filter, mod.id, mod.visibility);
+const ModCard = memo(function ModCard({
+  mod,
+  installed,
+  blurred,
+  dl,
+  onReveal,
+  onOpen,
+}: Omit<TileProps, "tile"> & { mod: ModSummary; installed: boolean }) {
   return (
     <article className={`card${blurred ? " is-blurred" : ""}`}>
       <div className="thumb-wrap">
         <Thumb src={mod.thumb_url} alt={mod.name} />
-        {blurred && <ReviewButton tile={tile} filter={filter} />}
+        {blurred && <ReviewButton id={mod.id} name={mod.name} onReveal={onReveal} />}
       </div>
       {installed && <span className="badge badge-ok card-badge">{t("browse.installed")}</span>}
       <h3>
@@ -595,59 +605,60 @@ function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installe
       </h3>
       <p className="card-sub">{t("browse.bySubmitter", { name: mod.submitter_name || "-" })}</p>
       <p className="card-stats tabular">
-        <Downloads id={mod.id} filter={filter} />
+        <DownloadCount dl={dl} />
         <span>{t("browse.likes", { count: num(mod.like_count) })}</span>
       </p>
     </article>
   );
-}
+});
 
-function Hero({ tile, desc, filter, onOpen }: TileProps & { desc: string | undefined }) {
-  const blurred = isBlurred(filter, tile.id, tile.visibility);
+const Hero = memo(function Hero({ tile, desc, blurred, dl, onReveal, onOpen }: TileProps & { desc: string | undefined }) {
   return (
     <article className={`hero${blurred ? " is-blurred" : ""}`}>
-      <Thumb src={tile.image ?? tile.thumb} alt={tile.name} />
-      {blurred && <ReviewButton tile={tile} filter={filter} />}
+      {/* Blurred heroes decode the small thumb: nobody sees the detail under the blur. */}
+      <Thumb src={blurred ? tile.thumb ?? tile.image : tile.image ?? tile.thumb} alt={tile.name} />
+      {blurred && <ReviewButton id={tile.id} name={tile.name} onReveal={onReveal} />}
       <div className="hero-info">
         <h3>
           <button type="button" className="card-open" onClick={() => onOpen(tile.id)}>
             <span className="card-title">{tile.name}</span>
           </button>
         </h3>
-        <ByLine tile={tile} filter={filter} />
+        <ByLine tile={tile} dl={dl} />
         {desc && <p className="hero-desc">{desc}</p>}
       </div>
     </article>
   );
-}
+});
 
-function MiniCard({ tile, filter, onOpen }: TileProps) {
-  const blurred = isBlurred(filter, tile.id, tile.visibility);
+const MiniCard = memo(function MiniCard({ tile, blurred, dl, onReveal, onOpen }: TileProps) {
   return (
     <article className={`mini-card${blurred ? " is-blurred" : ""}`}>
       <div className="thumb-wrap">
         <Thumb src={tile.thumb ?? tile.image} alt={tile.name} />
-        {blurred && <ReviewButton tile={tile} filter={filter} />}
+        {blurred && <ReviewButton id={tile.id} name={tile.name} onReveal={onReveal} />}
       </div>
       <h3>
         <button type="button" className="card-open" onClick={() => onOpen(tile.id)}>
           <span className="card-title">{tile.name}</span>
         </button>
       </h3>
-      <ByLine tile={tile} filter={filter} />
+      <ByLine tile={tile} dl={dl} />
     </article>
   );
-}
+});
 
 function Home({
   scrollRef,
   filter,
+  downloads,
   installedGbIds,
   onOpen,
   onBrowseAll,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>;
   filter: Filter;
+  downloads: Downloads;
   installedGbIds: Set<number>;
   onOpen: (id: number) => void;
   onBrowseAll: () => void;
@@ -658,10 +669,14 @@ function Home({
   const [descs, setDescs] = useState<Record<number, string>>({});
   const [clicks, setClicks] = useState(0);
   const [homeShape] = useState(loadBrowseHomeShape);
+  // Featured pages already pulled into the trending pool.
+  const [feat, setFeat] = useState({ page: 0, done: false });
+  const featBusyRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     setTrendError(null);
+    setFeat({ page: 0, done: false });
     void (async () => {
       try {
         const subs = await gbTrending();
@@ -690,6 +705,7 @@ function Home({
             seen.add(m.id);
             tiles.push(summaryTile(m));
           }
+          if (!cancelled) setFeat({ page: 1, done: !featured || featured.is_completed || featured.records.length === 0 });
         }
         if (!cancelled) setTrending(tiles);
       } catch (err) {
@@ -710,6 +726,28 @@ function Home({
   const heroes = visible.slice(0, 2);
   const rail = visible.slice(2, 12);
   const heroKey = heroes.map((h) => h.id).join(",");
+  const trendPending = filter.mode === "hide" && (trending ?? []).some((x) => filter.waiting(x.id));
+
+  // Hide can leave fewer than 12 visible tiles: keep pulling featured pages (max 5) until 12 show.
+  useEffect(() => {
+    if (!trending || visible.length >= 12 || feat.done || feat.page >= 5 || featBusyRef.current) return;
+    // Pending ratings count as hidden; read live because the ids above go in flight in this same commit.
+    if (filter.mode === "hide" && trending.some((x) => filter.waiting(x.id))) return;
+    featBusyRef.current = true;
+    const page = feat.page + 1;
+    void gbListFeatured(page, 20)
+      .catch(() => null)
+      .then((res) => {
+        featBusyRef.current = false;
+        setTrending((prev) => {
+          if (!prev || !res) return prev;
+          const seen = new Set(prev.map((x) => x.id));
+          const fresh = res.records.filter((m) => !seen.has(m.id)).map(summaryTile);
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+        setFeat({ page, done: !res || res.is_completed || res.records.length === 0 });
+      });
+  }, [trending, visible.length, trendPending, feat, filter.mode, filter.waiting]);
 
   // Descriptions only come from the profile; fetch just the two heroes. Failure leaves them off.
   const askedRef = useRef(new Set<number>());
@@ -767,10 +805,18 @@ function Home({
           <>
             <div className="heroes">
               {heroes.map((h) => (
-                <Hero key={h.id} tile={h} desc={descs[h.id]} filter={filter} onOpen={onOpen} />
+                <Hero
+                  key={h.id}
+                  tile={h}
+                  desc={descs[h.id]}
+                  blurred={isBlurred(filter, h.id, h.visibility)}
+                  dl={downloads.get(h.id)}
+                  onReveal={filter.reveal}
+                  onOpen={onOpen}
+                />
               ))}
             </div>
-            {rail.length > 0 && <Rail tiles={rail} filter={filter} onOpen={onOpen} />}
+            {rail.length > 0 && <Rail tiles={rail} filter={filter} downloads={downloads} onOpen={onOpen} />}
           </>
         )}
       </section>
@@ -781,7 +827,15 @@ function Home({
         </div>
         <div className="grid" aria-busy={feed.loading}>
           {liked.map((m) => (
-            <ModCard key={m.id} mod={m} installed={installedGbIds.has(m.id)} filter={filter} onOpen={onOpen} />
+            <ModCard
+              key={m.id}
+              mod={m}
+              installed={installedGbIds.has(m.id)}
+              blurred={isBlurred(filter, m.id, m.visibility)}
+              dl={downloads.get(m.id)}
+              onReveal={filter.reveal}
+              onOpen={onOpen}
+            />
           ))}
           {feed.loading && (
             <BrowseGridSkeleton count={feed.items.length === 0 ? homeShape.liked : perPage} />
@@ -814,7 +868,17 @@ function Home({
 }
 
 // Native scroll-snap rail; JS only drives arrows, keys and page dots. One step = one page of visible cards.
-function Rail({ tiles, filter, onOpen }: { tiles: Tile[]; filter: Filter; onOpen: (id: number) => void }) {
+function Rail({
+  tiles,
+  filter,
+  downloads,
+  onOpen,
+}: {
+  tiles: Tile[];
+  filter: Filter;
+  downloads: Downloads;
+  onOpen: (id: number) => void;
+}) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ index: 0, pages: 1, atEnd: false });
 
@@ -869,7 +933,14 @@ function Rail({ tiles, filter, onOpen }: { tiles: Tile[]; filter: Filter; onOpen
           }}
         >
           {tiles.map((x) => (
-            <MiniCard key={x.id} tile={x} filter={filter} onOpen={onOpen} />
+            <MiniCard
+              key={x.id}
+              tile={x}
+              blurred={isBlurred(filter, x.id, x.visibility)}
+              dl={downloads.get(x.id)}
+              onReveal={filter.reveal}
+              onOpen={onOpen}
+            />
           ))}
         </div>
         <button
@@ -932,6 +1003,7 @@ function Listing({
   search,
   searchDraft,
   filter,
+  downloads,
   installedGbIds,
   onOpen,
   onSort,
@@ -947,6 +1019,7 @@ function Listing({
   search: string;
   searchDraft: string;
   filter: Filter;
+  downloads: Downloads;
   installedGbIds: Set<number>;
   onOpen: (id: number) => void;
   onSort: (s: SortOption) => void;
@@ -1054,7 +1127,15 @@ function Listing({
       ) : (
         <div className="grid" aria-busy={loading}>
           {visible.map((m) => (
-            <ModCard key={m.id} mod={m} installed={installedGbIds.has(m.id)} filter={filter} onOpen={onOpen} />
+            <ModCard
+              key={m.id}
+              mod={m}
+              installed={installedGbIds.has(m.id)}
+              blurred={isBlurred(filter, m.id, m.visibility)}
+              dl={downloads.get(m.id)}
+              onReveal={filter.reveal}
+              onOpen={onOpen}
+            />
           ))}
           {loading && <BrowseGridSkeleton count={skeletons} />}
         </div>

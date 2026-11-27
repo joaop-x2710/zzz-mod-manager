@@ -228,8 +228,7 @@
   z-index: 1;
   margin: 0;
   pointer-events: none;
-  backdrop-filter: blur(8px);
-  background: oklch(0.145 0.004 115 / 0.78);
+  background: oklch(0.145 0.004 115 / 0.9);
 }
 
 /* The title button covers the whole tile through ::after; Review sits above it */
@@ -298,7 +297,7 @@
 }
 
 /* Sensitive content: blurred thumb + Review */
-.is-blurred .thumb-img { filter: blur(20px) brightness(0.7); scale: 1.1; }
+.is-blurred .thumb-img { filter: blur(14px) brightness(0.7); scale: 1.1; }
 .is-blurred:hover .thumb-img { scale: 1.1; }
 
 .review-btn {
@@ -308,9 +307,8 @@
   margin: auto;
   width: max-content;
   height: var(--control-md);
-  background: oklch(0.145 0.004 115 / 0.86);
+  background: oklch(0.145 0.004 115 / 0.94);
   border-color: var(--border-strong);
-  backdrop-filter: blur(8px);
 }
 
 .browse .card.is-skeleton {
