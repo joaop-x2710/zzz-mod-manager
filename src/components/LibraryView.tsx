@@ -3,7 +3,12 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { t } from "../i18n";
 import type { Category, KeybindField, LibraryModDto, ModKeybind } from "../types/ipc";
 import { getModKeybinds, KNOWN_ZZZ_CHARACTERS, setModKeybind } from "../api/tauri";
+import { cn } from "../lib/utils";
 import { Thumb } from "./Thumb";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 import {
   LibraryDashboard,
   matchCategory,
@@ -197,6 +202,15 @@ function format3dmigotoKey(baseKey: string, e: KeyboardEvent, originalValue: str
   return ordered.join(" ");
 }
 
+// keybind-btn has no CSS: it is the hook the capture pointerdown check looks for
+const keyBtnClass =
+  "keybind-btn inline-flex h-(--control-sm) min-w-(--control-sm) items-center justify-center whitespace-nowrap rounded-sm border border-b-2 border-(color:--border-strong) bg-popover px-2.5 font-mono text-[0.8125rem] leading-none font-medium tracking-[0] text-foreground [transition:border-color_var(--dur)_var(--ease),color_var(--dur)_var(--ease),background-color_var(--dur)_var(--ease),translate_var(--dur-fast)_ease-out] enabled:hover:border-[oklch(1_0_0/0.28)] enabled:hover:bg-muted enabled:active:translate-y-px enabled:active:border-b";
+const keyBtnCapturing =
+  "border-primary bg-[oklch(0.951_0.21_116.3/0.08)] font-sans text-primary animate-[keybind-capture_1.2s_ease-in-out_infinite]";
+const keyResetClass =
+  "grid size-(--control-sm) place-items-center rounded-sm text-(color:--subtle-foreground) [transition:color_var(--dur)_var(--ease),background-color_var(--dur)_var(--ease),scale_var(--dur-fast)_ease-out] enabled:hover:bg-accent enabled:hover:text-foreground enabled:active:scale-95";
+const keySlotClass = "inline-flex items-center gap-1.5";
+
 interface CaptureTarget {
   file: string;
   section: string;
@@ -321,9 +335,9 @@ function SwapKeys({ mod }: { mod: LibraryModDto }) {
   };
 
   return (
-    <div className="detail-keybinds">
-      <h4 className="tactical-heading keybinds-heading">{t("library.swapKeys")}</h4>
-      <ul className="keybind-list">
+    <div className="grid gap-(--space-2) border-t border-border pt-(--space-4)">
+      <h4 className="tactical-heading text-(length:--text-sm) font-semibold text-muted-foreground">{t("library.swapKeys")}</h4>
+      <ul className="grid">
         {keybinds.map((kb) => {
           const detailTip = [
             `[${kb.section}]`,
@@ -332,17 +346,20 @@ function SwapKeys({ mod }: { mod: LibraryModDto }) {
           ].join("\n");
 
           return (
-            <li key={`${kb.file}::${kb.section}`} className="keybind-row">
-              <div className="keybind-main">
-                <span className="keybind-label" title={detailTip}>
+            <li
+              key={`${kb.file}::${kb.section}`}
+              className="grid gap-1 border-t border-border py-1.5 first:border-t-0 first:pt-0"
+            >
+              <div className="flex min-w-0 items-center justify-between gap-(--space-3)">
+                <span className="min-w-0 cursor-help truncate text-(length:--text-sm) text-foreground" title={detailTip}>
                   {kb.label}
                 </span>
-                <span className="keybind-keys">
+                <span className="flex shrink-0 flex-wrap items-center justify-end gap-(--space-2)">
                   {kb.key !== null && (
-                    <span className="keybind-slot">
+                    <span className={keySlotClass}>
                       <button
                         type="button"
-                        className={`keybind-btn mono-cell${isTarget(kb, "key") ? " is-capturing" : ""}`}
+                        className={cn(keyBtnClass, isTarget(kb, "key") && keyBtnCapturing)}
                         disabled={mod.meta_corrupt || saving}
                         aria-disabled={mod.meta_corrupt || saving ? "true" : undefined}
                         title={kb.key}
@@ -359,7 +376,7 @@ function SwapKeys({ mod }: { mod: LibraryModDto }) {
                       {kb.original_key !== null && (
                         <button
                           type="button"
-                          className="keybind-reset"
+                          className={keyResetClass}
                           disabled={mod.meta_corrupt || saving}
                           aria-disabled={mod.meta_corrupt || saving ? "true" : undefined}
                           title={t("library.keybindReset", {
@@ -382,12 +399,12 @@ function SwapKeys({ mod }: { mod: LibraryModDto }) {
                     </span>
                   )}
                   {kb.back !== null && (
-                    <span className="keybind-back-group">
-                      <span className="keybind-tag">{t("library.keyBack")}</span>
-                      <span className="keybind-slot">
+                    <span className={keySlotClass}>
+                      <span className="text-[0.6875rem] text-(color:--subtle-foreground)">{t("library.keyBack")}</span>
+                      <span className={keySlotClass}>
                         <button
                           type="button"
-                          className={`keybind-btn mono-cell${isTarget(kb, "back") ? " is-capturing" : ""}`}
+                          className={cn(keyBtnClass, isTarget(kb, "back") && keyBtnCapturing)}
                           disabled={mod.meta_corrupt || saving}
                           aria-disabled={mod.meta_corrupt || saving ? "true" : undefined}
                           title={kb.back}
@@ -404,7 +421,7 @@ function SwapKeys({ mod }: { mod: LibraryModDto }) {
                         {kb.original_back !== null && (
                           <button
                             type="button"
-                            className="keybind-reset"
+                            className={keyResetClass}
                             disabled={mod.meta_corrupt || saving}
                             aria-disabled={mod.meta_corrupt || saving ? "true" : undefined}
                             title={t("library.keybindReset", {
@@ -434,7 +451,7 @@ function SwapKeys({ mod }: { mod: LibraryModDto }) {
         })}
       </ul>
       {error && <div className="inline-warn">{error}</div>}
-      {edited && <p className="keybind-hint">{t("library.keybindF10Hint")}</p>}
+      {edited && <p className="text-(length:--text-xs) text-muted-foreground">{t("library.keybindF10Hint")}</p>}
     </div>
   );
 }
@@ -454,7 +471,7 @@ function modPhotos(mod: LibraryModDto): string[] {
 function UpdateIcon() {
   const label = t("library.badgeUpdate");
   return (
-    <svg className="icon icon-update" viewBox="0 0 20 20" role="img" aria-label={label}>
+    <svg className="icon text-info" viewBox="0 0 20 20" role="img" aria-label={label}>
       <title>{label}</title>
       <path d="M10 2.5 16.5 9H12v8.5H8V9H3.5Z" fill="currentColor" />
     </svg>
@@ -464,11 +481,37 @@ function UpdateIcon() {
 function ConflictIcon() {
   const label = t("library.badgeConflict");
   return (
-    <svg className="icon icon-conflict" viewBox="0 0 20 20" role="img" aria-label={label}>
+    <svg className="icon text-warning" viewBox="0 0 20 20" role="img" aria-label={label}>
       <title>{label}</title>
       <path d="M10 2.5 18.5 17.5h-17Z" fill="none" stroke="currentColor" strokeWidth="2" />
       <path d="M10 8v4.5m0 1.5v1.5" stroke="currentColor" strokeWidth="2" />
     </svg>
+  );
+}
+
+const chipClass = "bg-[oklch(0.142_0.004_115/0.78)] backdrop-blur-[8px]";
+const navArrowClass =
+  "absolute top-1/2 z-2 min-h-9 w-9 -translate-y-1/2 rounded-full border-(color:--border-strong) bg-[oklch(0.145_0.004_115/0.72)] p-0 backdrop-blur-[8px] aria-disabled:opacity-25";
+
+const colClass = "flex min-h-0 min-w-0 flex-col border-e border-border bg-background last:border-e-0";
+const colHeaderClass =
+  "flex min-h-(--colhead-h) items-center gap-(--space-3) border-b border-border bg-background px-(--space-4)";
+const colTitleClass = "truncate font-sans text-(length:--text-sm) font-semibold tracking-[0] text-foreground";
+const emptyClass = "flex flex-1 flex-col items-center justify-center gap-(--space-3) p-(--space-6) text-center";
+const catIconClass = "size-[1.875rem] flex-none rounded-sm bg-muted object-cover object-top";
+const dtClass = "text-(color:--subtle-foreground)";
+const ddClass = "min-w-0 wrap-anywhere text-foreground";
+
+// Drop target wins over selected, selected wins over hover, as in the old CSS
+function charRowClass(selected: boolean, dropTarget: boolean, idleColor = "text-muted-foreground") {
+  return cn(
+    "flex min-h-(--row-sm) w-full items-center justify-between gap-2.5 rounded-md px-2 text-start text-(length:--text-md) [transition:background-color_var(--dur)_var(--ease),color_var(--dur)_var(--ease)]",
+    dropTarget
+      ? "bg-[oklch(0.951_0.21_116.3/0.1)] text-foreground outline-2 -outline-offset-2 outline-primary outline-dashed"
+      : selected
+        ? "bg-(--accent-strong) text-foreground"
+        : cn(idleColor, "hover:bg-accent hover:text-foreground"),
+    selected && "font-medium",
   );
 }
 
@@ -488,19 +531,19 @@ function Gallery({ mod }: { mod: LibraryModDto }) {
   };
 
   return (
-    <div className="gallery">
-      <div className="gallery-stage">
+    <div className="grid gap-(--space-2)">
+      <div className="relative overflow-hidden rounded-(--radius) border border-border bg-card">
         {(mod.has_update || (mod.enabled && mod.conflicts.length > 0)) && (
-          <div className="gallery-chips">
-            {mod.has_update && <span className="badge badge-update">{t("library.badgeUpdate")}</span>}
+          <div className="absolute start-(--space-2) top-(--space-2) z-2 flex gap-1.5">
+            {mod.has_update && <Badge variant="update" className={chipClass}>{t("library.badgeUpdate")}</Badge>}
             {mod.enabled && mod.conflicts.length > 0 && (
-              <span className="badge badge-conflict">{t("library.badgeConflict")}</span>
+              <Badge variant="warn" className={chipClass}>{t("library.badgeConflict")}</Badge>
             )}
           </div>
         )}
         <div
           ref={trackRef}
-          className="gallery-track"
+          className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain [scrollbar-width:none] focus-visible:-outline-offset-2 motion-safe:scroll-smooth"
           role="region"
           aria-label={t("library.photosLabel", { name: title })}
           tabIndex={many ? 0 : undefined}
@@ -534,9 +577,9 @@ function Gallery({ mod }: { mod: LibraryModDto }) {
         </div>
         {many && (
           <>
-            <button
-              type="button"
-              className="btn nav-arrow prev"
+            <Button
+              variant="outline"
+              className={cn(navArrowClass, "start-(--space-2)")}
               aria-label={t("library.prevPhoto")}
               aria-disabled={index <= 0 ? "true" : undefined}
               onClick={() => go(index - 1)}
@@ -544,10 +587,10 @@ function Gallery({ mod }: { mod: LibraryModDto }) {
               <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
                 <path d="m12.5 4-6 6 6 6" fill="none" stroke="currentColor" strokeWidth="2" />
               </svg>
-            </button>
-            <button
-              type="button"
-              className="btn nav-arrow next"
+            </Button>
+            <Button
+              variant="outline"
+              className={cn(navArrowClass, "end-(--space-2)")}
               aria-label={t("library.nextPhoto")}
               aria-disabled={index >= total - 1 ? "true" : undefined}
               onClick={() => go(index + 1)}
@@ -555,20 +598,27 @@ function Gallery({ mod }: { mod: LibraryModDto }) {
               <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
                 <path d="m7.5 4 6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" />
               </svg>
-            </button>
-            <span className="gallery-count tabular" aria-live="polite">
+            </Button>
+            <span
+              className="absolute end-(--space-2) bottom-(--space-2) z-2 rounded-sm bg-[oklch(0.145_0.004_115/0.78)] px-[0.4375rem] py-0.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums backdrop-blur-[8px]"
+              aria-live="polite"
+            >
               {t("library.photoCounter", { current: index + 1, total })}
             </span>
           </>
         )}
       </div>
       {many && (
-        <div className="thumbs">
+        <div className="flex gap-1.5 overflow-x-auto p-[2px] [scrollbar-width:none]">
           {photos.map((path, i) => (
             <button
               key={i}
               type="button"
-              className="thumb-btn"
+              className={cn(
+                // thumb-btn stays as the hook for ".thumb-btn .thumb" in library.css
+                "thumb-btn relative h-[2.375rem] w-15 flex-none overflow-hidden rounded-sm border [transition:opacity_var(--dur)_var(--ease),border-color_var(--dur)_var(--ease),scale_var(--dur-fast)_ease-out] active:scale-97",
+                i === index ? "border-primary opacity-100" : "border-border opacity-60 hover:opacity-90",
+              )}
               aria-label={t("library.photoLabel", { current: i + 1, total })}
               aria-current={i === index ? "true" : undefined}
               onClick={() => go(i)}
@@ -800,17 +850,23 @@ export function LibraryView({
           : t("library.filterSearch", { term: searchQuery.trim() });
 
   return (
-    <div className={`library-grid${showDashboard ? " is-dashboard" : ""}`}>
+    <div
+      className={cn(
+        "grid h-full min-h-0 flex-1",
+        showDashboard
+          ? "grid-cols-[clamp(14rem,16vw,20rem)_minmax(0,1fr)]"
+          : "grid-cols-[clamp(13rem,15vw,18rem)_minmax(0,1fr)_clamp(22rem,29vw,33rem)]",
+      )}
+    >
       {/* Column 1: Characters */}
-      <aside className="lib-col lib-chars" aria-label={t("library.charactersHeader")}>
-        <div className="col-header">
-          <h2 className="tactical-heading col-title">{t("library.charactersHeader")}</h2>
+      <aside className={colClass} aria-label={t("library.charactersHeader")}>
+        <div className={colHeaderClass}>
+          <h2 className={colTitleClass}>{t("library.charactersHeader")}</h2>
         </div>
 
-        <div className="char-search-wrap">
-          <input
+        <div className="border-b border-border p-(--space-3)">
+          <Input
             type="search"
-            className="tactical-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t("library.searchPlaceholder")}
@@ -818,12 +874,16 @@ export function LibraryView({
           />
         </div>
 
-        <div className="char-list" role="listbox" aria-label={t("library.charactersHeader")}>
+        <div
+          className="min-h-0 flex-1 overflow-y-auto p-(--space-2)"
+          role="listbox"
+          aria-label={t("library.charactersHeader")}
+        >
           <button
             type="button"
             role="option"
             aria-selected={selectedCharacter === ALL_FILTER}
-            className={`char-row ${selectedCharacter === ALL_FILTER ? "is-selected" : ""}`}
+            className={charRowClass(selectedCharacter === ALL_FILTER, false)}
             onClick={() => selectCharacterAndMod(ALL_FILTER)}
           >
             <span className="char-name">{t("library.allCharacters")}</span>
@@ -839,7 +899,7 @@ export function LibraryView({
                 type="button"
                 role="option"
                 aria-selected={selectedCharacter === charName}
-                className={`char-row ${selectedCharacter === charName ? "is-selected" : ""} ${isDropTarget ? "is-drop-target" : ""}`}
+                className={charRowClass(selectedCharacter === charName, isDropTarget)}
                 onClick={() => selectCharacterAndMod(charName)}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -854,7 +914,7 @@ export function LibraryView({
               >
                 {iconUrl ? (
                   <img
-                    className="cat-icon"
+                    className={catIconClass}
                     src={iconUrl}
                     alt=""
                     width={40}
@@ -863,7 +923,7 @@ export function LibraryView({
                     decoding="async"
                   />
                 ) : (
-                  <span className="cat-icon" aria-hidden="true" />
+                  <span className={catIconClass} aria-hidden="true" />
                 )}
                 <span className="char-name">{charName}</span>
                 <span className="char-count tabular">{count}</span>
@@ -875,7 +935,11 @@ export function LibraryView({
             type="button"
             role="option"
             aria-selected={selectedCharacter === UNSORTED_CHAR}
-            className={`char-row char-unsorted ${selectedCharacter === UNSORTED_CHAR ? "is-selected" : ""} ${dropTargetChar === UNSORTED_CHAR ? "is-drop-target" : ""}`}
+            className={charRowClass(
+              selectedCharacter === UNSORTED_CHAR,
+              dropTargetChar === UNSORTED_CHAR,
+              "text-(color:--subtle-foreground)",
+            )}
             onClick={() => selectCharacterAndMod(UNSORTED_CHAR)}
             onDragOver={(e) => {
               e.preventDefault();
@@ -894,15 +958,15 @@ export function LibraryView({
       </aside>
 
       {/* Column 2: Dashboard or Mods list */}
-      <section className="lib-col lib-mods" aria-label={t("library.modsHeader")}>
-        <div className="col-header col-header-split">
-          <div className="col-title-group">
-            <h2 className="tactical-heading col-title">{selectedHeaderLabel}</h2>
+      <section className={colClass} aria-label={t("library.modsHeader")}>
+        <div className={cn(colHeaderClass, "justify-between")}>
+          <div className="flex min-w-0 items-center gap-(--space-2)">
+            <h2 className={colTitleClass}>{selectedHeaderLabel}</h2>
             <span className="count-pill tabular">
               {showDashboard ? mods.length : filteredMods.length}
             </span>
           </div>
-          <div className="col-header-actions">
+          <div className="flex items-center gap-(--space-2)">
             <button
               type="button"
               className="mini-btn"
@@ -927,8 +991,8 @@ export function LibraryView({
         </div>
 
         {showBackToOverview && (
-          <div className="lib-filter-bar">
-            <span className="lib-filter-label">{filterBarLabel}</span>
+          <div className="flex items-center justify-between gap-(--space-3) border-b border-border bg-card px-(--space-4) py-(--space-2)">
+            <span className="truncate text-(length:--text-sm) text-muted-foreground">{filterBarLabel}</span>
             <button type="button" className="mini-btn" onClick={handleBackToOverview}>
               {t("library.backToOverview")}
             </button>
@@ -936,28 +1000,24 @@ export function LibraryView({
         )}
 
         {!modsDirExists ? (
-          <div className="empty-state">
+          <div className={emptyClass}>
             <h3 className="tactical-heading">{t("banner.missingDir.title")}</h3>
             <p className="empty-copy">{t("banner.missingDir.body")}</p>
-            <button type="button" className="btn-primary" onClick={onGoSettings}>
-              {t("banner.missingDir.cta")}
-            </button>
+            <Button onClick={onGoSettings}>{t("banner.missingDir.cta")}</Button>
           </div>
         ) : loading && mods.length === 0 ? (
-          <div className="empty-state">
+          <div className={emptyClass}>
             <p className="empty-copy">{t("browse.loading")}</p>
           </div>
         ) : mods.length === 0 ? (
-          <div className="empty-state">
+          <div className={emptyClass}>
             <h3 className="tactical-heading">{t("library.emptyTitle")}</h3>
             <p className="empty-copy">{t("library.emptyBody")}</p>
-            <div className="empty-actions">
-              <button type="button" className="btn-primary" onClick={onGoBrowse}>
-                {t("library.emptyBrowse")}
-              </button>
-              <button type="button" className="action-btn" onClick={onImportArchives}>
+            <div className="mt-(--space-1) flex gap-(--space-3)">
+              <Button onClick={onGoBrowse}>{t("library.emptyBrowse")}</Button>
+              <Button variant="outline" onClick={onImportArchives}>
                 {t("action.import")}
-              </button>
+              </Button>
             </div>
           </div>
         ) : showDashboard ? (
@@ -975,16 +1035,16 @@ export function LibraryView({
             onOpenOverlaps={onOpenOverlaps}
           />
         ) : filteredMods.length === 0 ? (
-          <div className="empty-state">
+          <div className={emptyClass}>
             <p className="empty-copy">
               {t("library.filteredEmpty", { term: searchQuery.trim() || selectedHeaderLabel })}
             </p>
-            <button type="button" className="action-btn" onClick={handleBackToOverview}>
+            <Button variant="outline" onClick={handleBackToOverview}>
               {t("library.clearFilter")}
-            </button>
+            </Button>
           </div>
         ) : (
-          <div className="mod-list" role="list">
+          <div className="grid min-h-0 flex-1 content-start gap-[2px] overflow-y-auto p-(--space-2)" role="list">
             {filteredMods.map((mod) => {
               const isSelected = mod.id === selectedModId;
               const isToggling = busyToggleIds.has(mod.id);
@@ -995,32 +1055,52 @@ export function LibraryView({
                   draggable
                   onDragStart={(e) => handleDragStart(e, mod.id)}
                   onDragEnd={handleDragEnd}
-                  className={`mod-row${isSelected ? " is-selected" : ""}${mod.enabled ? "" : " is-off"}${draggingModId === mod.id ? " is-dragging" : ""}`}
+                  className={cn(
+                    "relative grid min-h-(--row-md) grid-cols-[minmax(0,1fr)_auto_var(--row-md)] items-center gap-x-(--space-3) rounded-md border ps-3 [transition:background-color_var(--dur)_var(--ease),border-color_var(--dur)_var(--ease)] not-last:before:pointer-events-none not-last:before:absolute not-last:before:bottom-0 not-last:before:left-(--space-4) not-last:before:h-px not-last:before:w-[30%] not-last:before:bg-(--border-strong)",
+                    // Selected wins over hover, as in the old CSS
+                    isSelected
+                      ? "border-(color:--border-strong) bg-card shadow-[inset_2px_0_0_var(--primary)] not-last:before:opacity-0"
+                      : "border-transparent hover:bg-accent",
+                    draggingModId === mod.id && "opacity-50",
+                  )}
                 >
                   <button
                     type="button"
-                    className="mod-main"
+                    className="flex min-w-0 items-center gap-(--space-3) self-stretch text-start after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
                     aria-current={isSelected ? "true" : undefined}
                     onClick={() => onSelectMod(mod.id)}
                   >
-                    <span className="mod-text">
-                      <span className="mod-title">{mod.display_name}</span>
+                    <span className="grid min-w-0 leading-[1.3]">
+                      <span
+                        className={cn(
+                          "min-w-0 truncate text-(length:--text-md) font-medium [transition:color_var(--dur)_var(--ease)]",
+                          mod.enabled ? "text-foreground" : "text-muted-foreground",
+                        )}
+                      >
+                        {mod.display_name}
+                      </span>
                       {mod.meta?.file_name && (
-                        <span className="mod-file" title={mod.meta.file_name}>
+                        <span
+                          className="truncate font-mono text-(length:--text-xs) text-(color:--subtle-foreground)"
+                          title={mod.meta.file_name}
+                        >
                           {mod.meta.file_name}
                         </span>
                       )}
                     </span>
-                    {mod.group && <span className="mod-group">{mod.group}</span>}
+                    {mod.group && (
+                      <span className="flex-none text-(length:--text-xs) text-(color:--subtle-foreground)">{mod.group}</span>
+                    )}
                   </button>
 
                   {/* Above the click layer so tooltips show, so it selects the row itself */}
-                  <span className="mod-flags" onClick={() => onSelectMod(mod.id)}>
+                  <span className="relative z-1 flex gap-(--space-2)" onClick={() => onSelectMod(mod.id)}>
                     {mod.has_update && <UpdateIcon />}
                     {mod.enabled && mod.conflicts.length > 0 && <ConflictIcon />}
                   </span>
 
-                  <label className="switch-cell">
+                  {/* Above the row's click layer so the switch never selects the row */}
+                  <label className="relative z-1 grid size-(--row-md) cursor-pointer place-items-center">
                     <input
                       type="checkbox"
                       role="switch"
@@ -1046,41 +1126,40 @@ export function LibraryView({
 
       {/* Column 3: Detail pane (hidden in dashboard overview) */}
       {!showDashboard && (
-        <section className="lib-col lib-detail" aria-label={t("library.detailHeader")}>
-        <div className="col-header">
-          <h2 className="tactical-heading col-title">{t("library.detailHeader")}</h2>
+        <section className={colClass} aria-label={t("library.detailHeader")}>
+        <div className={colHeaderClass}>
+          <h2 className={colTitleClass}>{t("library.detailHeader")}</h2>
         </div>
 
         {!selectedMod ? (
-          <div className="empty-state">
+          <div className={emptyClass}>
             <p className="empty-copy">{t("library.selectMod")}</p>
           </div>
         ) : (
-          <div className="detail-scroll">
+          <div className="grid min-h-0 flex-1 content-start gap-(--space-5) overflow-y-auto p-(--space-4)">
             <Gallery key={`gallery:${selectedMod.id}`} mod={selectedMod} />
 
-            <h3 className="detail-title">{selectedMod.meta?.title || selectedMod.display_name}</h3>
+            <h3 className="text-(length:--text-xl) leading-[1.3] font-semibold wrap-anywhere text-foreground">
+              {selectedMod.meta?.title || selectedMod.display_name}
+            </h3>
 
             {selectedMod.meta_corrupt && (
               <div className="inline-warn">{t("library.corruptMetaNote")}</div>
             )}
 
-            <div className="detail-actions">
-              <button
-                type="button"
-                className={selectedMod.enabled ? "action-btn" : "btn-primary"}
+            <div className="flex flex-wrap gap-(--space-2)">
+              <Button
+                variant={selectedMod.enabled ? "outline" : "default"}
                 onClick={() => {
                   if (!busyToggleIds.has(selectedMod.id)) onToggleMod(selectedMod);
                 }}
                 aria-disabled={busyToggleIds.has(selectedMod.id) ? "true" : undefined}
               >
                 {selectedMod.enabled ? t("library.disableMod") : t("library.enableMod")}
-              </button>
+              </Button>
 
               {selectedMod.has_update && (
-                <button
-                  type="button"
-                  className="btn-primary"
+                <Button
                   onClick={() => onUpdateMod(selectedMod.id)}
                   disabled={busyUpdateIds.has(selectedMod.id)}
                   aria-disabled={busyUpdateIds.has(selectedMod.id) ? "true" : undefined}
@@ -1088,42 +1167,37 @@ export function LibraryView({
                   {busyUpdateIds.has(selectedMod.id)
                     ? t("library.updating")
                     : t("library.updateNow")}
-                </button>
+                </Button>
               )}
 
-              <button
-                type="button"
-                className="action-btn"
-                onClick={() => onOpenModFolder(selectedMod.id)}
-              >
+              <Button variant="outline" onClick={() => onOpenModFolder(selectedMod.id)}>
                 {t("library.openFolder")}
-              </button>
+              </Button>
 
-              <button
-                type="button"
-                className="action-btn"
-                onClick={() => onReinstallMod(selectedMod)}
-                disabled={!selectedMod.meta?.gb_id || busyUpdateIds.has(selectedMod.id)}
-                title={selectedMod.meta?.gb_id ? undefined : t("library.reinstallNoGb")}
-              >
-                {busyUpdateIds.has(selectedMod.id) ? t("library.updating") : t("library.reinstall")}
-              </button>
+              {/* Title on a wrapper: Button drops pointer events when disabled, exactly when this tooltip matters */}
+              <span className="flex" title={selectedMod.meta?.gb_id ? undefined : t("library.reinstallNoGb")}>
+                <Button
+                  variant="outline"
+                  onClick={() => onReinstallMod(selectedMod)}
+                  disabled={!selectedMod.meta?.gb_id || busyUpdateIds.has(selectedMod.id)}
+                >
+                  {busyUpdateIds.has(selectedMod.id) ? t("library.updating") : t("library.reinstall")}
+                </Button>
+              </span>
 
-              <button
-                type="button"
-                className="btn btn-danger"
+              <Button
+                variant="danger"
                 onClick={() => onDeleteMod(selectedMod)}
                 disabled={busyToggleIds.has(selectedMod.id) || busyUpdateIds.has(selectedMod.id)}
               >
                 {t("library.deleteMod")}
-              </button>
+              </Button>
             </div>
 
-            <dl className="meta">
-              <dt>{t("library.fieldCharacter")}</dt>
-              <dd>
-                <select
-                  className="tactical-select"
+            <dl className="grid grid-cols-[7.25rem_minmax(0,1fr)] items-center gap-x-(--space-4) gap-y-(--space-2) text-(length:--text-sm)">
+              <dt className={dtClass}>{t("library.fieldCharacter")}</dt>
+              <dd className={ddClass}>
+                <Select
                   value={selectedMod.character || UNSORTED_CHAR}
                   disabled={selectedMod.meta_corrupt}
                   aria-disabled={selectedMod.meta_corrupt ? "true" : undefined}
@@ -1140,38 +1214,38 @@ export function LibraryView({
                       {charName}
                     </option>
                   ))}
-                </select>
+                </Select>
               </dd>
 
-              <dt>{t("library.fieldAuthor")}</dt>
-              <dd>{selectedMod.meta?.author || "-"}</dd>
+              <dt className={dtClass}>{t("library.fieldAuthor")}</dt>
+              <dd className={ddClass}>{selectedMod.meta?.author || "-"}</dd>
 
               {selectedMod.meta?.file_name && (
                 <>
-                  <dt>{t("library.fieldSourceFile")}</dt>
-                  <dd className="mono-cell">{selectedMod.meta.file_name}</dd>
+                  <dt className={dtClass}>{t("library.fieldSourceFile")}</dt>
+                  <dd className={cn(ddClass, "mono-cell")}>{selectedMod.meta.file_name}</dd>
                 </>
               )}
 
-              <dt>{t("library.fieldVersion")}</dt>
-              <dd className="mono-cell">{selectedMod.meta?.version || "-"}</dd>
+              <dt className={dtClass}>{t("library.fieldVersion")}</dt>
+              <dd className={cn(ddClass, "mono-cell")}>{selectedMod.meta?.version || "-"}</dd>
 
-              <dt>{t("library.fieldFolderId")}</dt>
-              <dd className="mono-cell">{selectedMod.id}</dd>
+              <dt className={dtClass}>{t("library.fieldFolderId")}</dt>
+              <dd className={cn(ddClass, "mono-cell")}>{selectedMod.id}</dd>
             </dl>
 
             <SwapKeys key={`keys:${selectedMod.id}`} mod={selectedMod} />
 
             {selectedMod.conflicts.length > 0 && (
-              <div className="detail-conflicts">
-                <h4 className="tactical-heading conflicts-heading">
+              <div className="rounded-(--radius) border border-[oklch(0.78_0.15_65/0.3)] bg-[oklch(0.78_0.15_65/0.06)] p-(--space-3)">
+                <h4 className="tactical-heading mb-(--space-2) text-(length:--text-sm) text-warning">
                   {t("library.conflictsTitle", { count: selectedMod.conflicts.length })}
                 </h4>
-                <ul className="conflict-list">
+                <ul className="flex flex-col gap-(--space-2)">
                   {selectedMod.conflicts.map((c) => (
-                    <li key={c.mod_id} className="conflict-item">
-                      <div className="conflict-mod-id">{c.mod_id}</div>
-                      <div className="conflict-hashes tabular">
+                    <li key={c.mod_id} className="rounded-sm border border-border bg-background p-(--space-2)">
+                      <div className="font-mono text-(length:--text-xs) font-medium text-foreground">{c.mod_id}</div>
+                      <div className="mt-(--space-1) text-(length:--text-xs) break-all text-muted-foreground tabular-nums">
                         {t("library.conflictHashes", { count: c.hashes.length })}:{" "}
                         <span className="mono-cell">{c.hashes.join(", ")}</span>
                       </div>

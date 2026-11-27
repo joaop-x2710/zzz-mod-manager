@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
-// Mirrors .badge / .badge-ok / .badge-warn / .badge-update / .badge-danger / .badge-accent in base.css: tinted fill + 1px semantic border
+// Mirrors the old .badge / .badge-ok / .badge-warn / .badge-update / .badge-danger / .badge-accent rules: tinted fill + 1px semantic border
 const badgeVariants = cva(
   "inline-flex h-6 items-center gap-[0.3125rem] whitespace-nowrap rounded-sm border px-2 text-(length:--text-xs) font-medium leading-none",
   {

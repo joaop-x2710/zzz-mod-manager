@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils";
 
-// Native select (shadcn "native-select" pattern), mirrors .tactical-select in base.css
+// Native select (shadcn "native-select" pattern), mirrors the old .tactical-select rule
 export function Select({ className, children, ...props }: ComponentProps<"select">) {
   return (
     <div data-slot="select-wrapper" className={cn("relative", className)}>

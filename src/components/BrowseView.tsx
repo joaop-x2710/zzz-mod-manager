@@ -17,6 +17,7 @@ import { cn } from "../lib/utils";
 import { Thumb } from "./Thumb";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { TabIndicator } from "./ui/TabIndicator";
 import {
@@ -519,8 +520,7 @@ function CharList({
   return (
     <aside className="overflow-auto border-e border-border bg-background" aria-label={t("browse.charFilterLabel")}>
       <div className="sticky top-0 z-1 border-b border-border bg-background p-(--space-3)">
-        <input
-          className="field"
+        <Input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -1204,8 +1204,7 @@ function Listing({
             onSearchSubmit();
           }}
         >
-          <input
-            className="field"
+          <Input
             type="search"
             value={searchDraft}
             onChange={(e) => onSearchDraft(e.target.value)}
