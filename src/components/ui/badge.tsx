@@ -1,0 +1,31 @@
+import type { ComponentProps } from "react";
+import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "../../lib/utils";
+
+// Mirrors .badge / .badge-ok / .badge-warn in base.css: tinted fill + 1px semantic border
+const badgeVariants = cva(
+  "inline-flex h-6 items-center gap-[0.3125rem] whitespace-nowrap rounded-sm border px-2 text-(length:--text-xs) font-medium leading-none",
+  {
+    variants: {
+      variant: {
+        neutral:
+          "border-(color:--border-strong) bg-[oklch(1_0_0/0.05)] text-muted-foreground",
+        ok: "border-[oklch(0.78_0.13_155/0.28)] bg-[oklch(0.78_0.13_155/0.11)] text-success",
+        warn: "border-[oklch(0.78_0.15_65/0.28)] bg-[oklch(0.78_0.15_65/0.11)] text-warning",
+      },
+    },
+    defaultVariants: { variant: "neutral" },
+  },
+);
+
+export function Badge({
+  className,
+  variant,
+  ...props
+}: ComponentProps<"span"> & VariantProps<typeof badgeVariants>) {
+  return (
+    <span data-slot="badge" className={cn(badgeVariants({ variant }), className)} {...props} />
+  );
+}
+
+export { badgeVariants };

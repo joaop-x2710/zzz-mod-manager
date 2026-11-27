@@ -106,10 +106,13 @@
   letter-spacing: 0;
 }
 
-:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
+/* Layered so Tailwind utilities (focus:outline-none, rounded-*) can override it */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
 }
 
 /* Modal opens with focus on Cancel; hide the ring until a key is pressed (data-kbd set in main.tsx) */
