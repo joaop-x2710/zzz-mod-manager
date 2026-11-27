@@ -3,6 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { t } from "../i18n";
 import type { LibraryModDto, OverlapGroup } from "../types/ipc";
 import { Thumb } from "./Thumb";
+import { TabIndicator } from "./ui/TabIndicator";
 
 export type LibraryPane = "mods" | "overlaps";
 const PANES: LibraryPane[] = ["mods", "overlaps"];
@@ -38,26 +39,35 @@ export function LibraryTabs({
 
   return (
     <div className="lib-tabs" role="tablist" aria-label={t("library.viewsLabel")} onKeyDown={handleKey}>
-      {PANES.map((p) => (
-        <button
-          key={p}
-          id={libTabId(p)}
-          type="button"
-          role="tab"
-          className="tab-btn"
-          aria-selected={pane === p}
-          aria-controls={LIB_PANEL_ID}
-          tabIndex={pane === p ? 0 : -1}
-          onClick={() => onSelect(p)}
-        >
-          {t(p === "mods" ? "library.tabMods" : "library.tabOverlaps")}
-          {p === "overlaps" && overlapCount > 0 && (
-            <span className="tab-badge tabular" aria-label={countLabel(overlapCount, "library.overlapsBadgeOne", "library.overlapsBadge")}>
-              {overlapCount}
+      {PANES.map((p) => {
+        const label = t(p === "mods" ? "library.tabMods" : "library.tabOverlaps");
+        return (
+          <button
+            key={p}
+            id={libTabId(p)}
+            type="button"
+            role="tab"
+            className="tab-btn"
+            aria-selected={pane === p}
+            aria-controls={LIB_PANEL_ID}
+            tabIndex={pane === p ? 0 : -1}
+            onClick={() => onSelect(p)}
+          >
+            <span className="tab-label" data-text={label}>
+              {label}
             </span>
-          )}
-        </button>
-      ))}
+            {p === "overlaps" && overlapCount > 0 && (
+              <span
+                className="tab-badge is-warn tabular"
+                aria-label={countLabel(overlapCount, "library.overlapsBadgeOne", "library.overlapsBadge")}
+              >
+                {overlapCount}
+              </span>
+            )}
+            {pane === p && <TabIndicator layoutId="library-subtab-ind" />}
+          </button>
+        );
+      })}
     </div>
   );
 }

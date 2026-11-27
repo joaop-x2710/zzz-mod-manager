@@ -216,6 +216,67 @@ fn has_image_extension(path: &Path) -> bool {
         .is_some_and(|ext| IMAGE_EXTENSIONS.iter().any(|k| ext.eq_ignore_ascii_case(k)))
 }
 
+fn looks_like_texture_file(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = stem.to_ascii_lowercase();
+    if lower.len() == 8 && lower.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    const TEXTURE_TOKENS: &[&str] = &[
+        "diffuse",
+        "normal",
+        "normalmap",
+        "lightmap",
+        "materialmap",
+        "metalmap",
+        "shadow",
+        "ramp",
+        "mask",
+        "alpha",
+        "emissive",
+        "texture",
+        "body",
+        "hair",
+        "face",
+        "head",
+        "dress",
+        "cloth",
+        "weapon",
+        "eyes",
+        "skin",
+        "glow",
+        "outline",
+        "decal",
+    ];
+    if TEXTURE_TOKENS.iter().any(|tok| lower.contains(tok)) {
+        return true;
+    }
+    lower.ends_with("_d")
+        || lower.ends_with("_n")
+        || lower.ends_with("_l")
+        || lower.ends_with("_m")
+        || lower.ends_with("_ao")
+        || lower.ends_with("_tex")
+}
+
+fn list_extra_previews(mod_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(mod_dir.join(EXTRA_PREVIEWS_DIR)) else {
+        return Vec::new();
+    };
+    let mut extras: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let is_plain_file = e.file_type().is_ok_and(|t| t.is_file());
+            let path = e.path();
+            (is_plain_file && has_image_extension(&path)).then_some(path)
+        })
+        .collect();
+    extras.sort();
+    extras
+}
+
 fn discover_preview(mod_dir: &Path, meta: Option<&ZmmMeta>) -> Option<PathBuf> {
     if let Some(preview_rel) = meta.and_then(|m| m.preview.as_deref())
         && is_safe_relative_subpath(preview_rel)
@@ -229,14 +290,18 @@ fn discover_preview(mod_dir: &Path, meta: Option<&ZmmMeta>) -> Option<PathBuf> {
         }
     }
 
-    let entries = fs::read_dir(mod_dir).ok()?;
-    let mut images: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && has_image_extension(p))
-        .collect();
+    let mut root_images: Vec<PathBuf> = fs::read_dir(mod_dir)
+        .ok()
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && has_image_extension(p))
+                .collect()
+        })
+        .unwrap_or_default();
 
-    images.sort_by(|a, b| {
+    root_images.sort_by(|a, b| {
         let an = a
             .file_name()
             .and_then(|n| n.to_str())
@@ -250,15 +315,25 @@ fn discover_preview(mod_dir: &Path, meta: Option<&ZmmMeta>) -> Option<PathBuf> {
         an.cmp(&bn)
     });
 
-    if let Some(preview) = images.iter().find(|p| {
+    if let Some(preview) = root_images.iter().find(|p| {
         p.file_stem()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("preview"))
+            .is_some_and(|s| {
+                s.eq_ignore_ascii_case("preview")
+                    || s.eq_ignore_ascii_case("thumb")
+                    || s.eq_ignore_ascii_case("cover")
+            })
     }) {
         return Some(preview.clone());
     }
 
-    images.into_iter().next()
+    if let Some(first_extra) = list_extra_previews(mod_dir).into_iter().next() {
+        return Some(first_extra);
+    }
+
+    root_images
+        .into_iter()
+        .find(|p| !looks_like_texture_file(p))
 }
 
 /// Hidden folder (ignored by the scanner) holding extra gallery images saved at download time.
@@ -266,19 +341,11 @@ pub const EXTRA_PREVIEWS_DIR: &str = ".zmm-previews";
 
 fn discover_preview_paths(mod_dir: &Path, preview_path: Option<&PathBuf>) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = preview_path.cloned().into_iter().collect();
-    let Ok(entries) = fs::read_dir(mod_dir.join(EXTRA_PREVIEWS_DIR)) else {
-        return paths;
-    };
-    let mut extras: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter_map(|e| {
-            let is_plain_file = e.file_type().is_ok_and(|t| t.is_file());
-            let path = e.path();
-            (is_plain_file && has_image_extension(&path)).then_some(path)
-        })
-        .collect();
-    extras.sort();
-    paths.extend(extras);
+    for extra in list_extra_previews(mod_dir) {
+        if !paths.contains(&extra) {
+            paths.push(extra);
+        }
+    }
     paths
 }
 

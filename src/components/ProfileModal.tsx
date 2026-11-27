@@ -6,11 +6,18 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { AnimatePresence, motion } from "framer-motion";
 import { t } from "../i18n";
 import { gbUpdates } from "../api/tauri";
 import { Thumb } from "./Thumb";
 import { DownloadFilesModal } from "./DownloadFilesModal";
-import type { ModProfile, ModUpdate } from "../types/ipc";
+import { TabIndicator } from "./ui/TabIndicator";
+import {
+  ProfileSkeleton,
+  loadProfileShape,
+  saveProfileShape,
+} from "./ui/AdaptiveSkeleton";
+import type { LibraryModDto, ModProfile, ModUpdate } from "../types/ipc";
 import {
   formatBytes,
   formatCount,
@@ -26,9 +33,14 @@ interface ProfileModalProps {
   profile: ModProfile | null;
   loading: boolean;
   isInstalled: boolean;
+  isDownloading: boolean;
+  installedMod: LibraryModDto | null;
+  togglingInstalled: boolean;
   modsDirExists: boolean;
   onClose: () => void;
   onDownload: (modId: number, fileId: number, fileName: string) => void;
+  onToggleMod: (mod: LibraryModDto) => void;
+  onDeleteMod: (mod: LibraryModDto) => void;
 }
 
 const TABS = ["overview", "changelog", "files"] as const;
@@ -45,6 +57,7 @@ const ICONS = {
   modified: "M4 16l1-4 8-8 3 3-8 8zM11 6l3 3",
   downloads: "M10 3v10m-4-4 4 4 4-4M4 17h12",
   likes: "M10 16.5S3 12 3 7.5A3.5 3.5 0 0 1 10 6a3.5 3.5 0 0 1 7 1.5C17 12 10 16.5 10 16.5Z",
+  trash: "M4 6h12m-9.5 0 .7 10.5h5.6L13.5 6M8 6V4h4v2m-3.5 3v4.5m3-4.5v4.5",
 };
 
 function ChipIcon({ d }: { d: string }) {
@@ -60,9 +73,14 @@ export function ProfileModal({
   profile,
   loading,
   isInstalled,
+  isDownloading,
+  installedMod,
+  togglingInstalled,
   modsDirExists,
   onClose,
   onDownload,
+  onToggleMod,
+  onDeleteMod,
 }: ProfileModalProps) {
   const [activePreviewIdx, setActivePreviewIdx] = useState(0);
   const [queuedFileIds, setQueuedFileIds] = useState<Set<number>>(new Set());
@@ -71,6 +89,7 @@ export function ProfileModal({
   const [log, setLog] = useState<ChangelogState | null>(null);
   const [logBusy, setLogBusy] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
+  const [profileShape, setProfileShape] = useState(loadProfileShape);
   const logReq = useRef(0);
   const baseId = useId();
   const tabId = (k: Tab) => `${baseId}-tab-${k}`;
@@ -78,6 +97,7 @@ export function ProfileModal({
   const hintId = `${baseId}-dl-hint`;
 
   useEffect(() => {
+    if (modId !== null) setProfileShape(loadProfileShape());
     setActivePreviewIdx(0);
     setQueuedFileIds(new Set());
     setTab("overview");
@@ -87,6 +107,17 @@ export function ProfileModal({
     setLogError(null);
     logReq.current += 1;
   }, [modId]);
+
+  useEffect(() => {
+    if (!profile) return;
+    const plain = sanitizeHtmlToText(profile.description);
+    const lines = Math.min(7, Math.max(2, plain ? Math.ceil(plain.length / 110) : 2));
+    saveProfileShape({
+      previews: Math.min(8, profile.preview_urls.length),
+      paragraphs: lines,
+      tab,
+    });
+  }, [profile, tab]);
 
   useEffect(() => {
     // The file picker handles its own Esc; don't close the profile under it
@@ -99,8 +130,6 @@ export function ProfileModal({
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [modId, pickerOpen, onClose]);
-
-  if (modId === null) return null;
 
   const activePreviewUrl =
     profile && profile.preview_urls.length > 0
@@ -117,6 +146,7 @@ export function ProfileModal({
   };
 
   const loadLog = (page: number) => {
+    if (modId === null) return;
     const req = logReq.current;
     setLogBusy(true);
     setLogError(null);
@@ -188,31 +218,43 @@ export function ProfileModal({
 
   return (
     <>
-      <div
-        className="modal-backdrop"
-        role="dialog"
-        aria-modal="true"
-        aria-label={profile?.name ?? t("profile.loading")}
-        onClick={onClose}
-      >
-        <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
-          <div className="modal-header">
-            <div className="modal-title-wrap">
-              <h2 className="tactical-heading modal-title">
-                {profile ? profile.name : t("profile.loading")}
-              </h2>
-              {isInstalled && <span className="badge badge-accent">{t("browse.installed")}</span>}
-            </div>
-            <button type="button" className="action-btn" onClick={onClose}>
-              {t("action.close")}
-            </button>
-          </div>
+      <AnimatePresence>
+        {modId !== null && (
+          <motion.div
+            key="profile-modal"
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={profile?.name ?? t("profile.loading")}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            onClick={onClose}
+          >
+            <motion.div
+              className="drawer-panel"
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <div className="modal-title-wrap">
+                  <h2 className="tactical-heading modal-title">
+                    {profile ? profile.name : t("profile.loading")}
+                  </h2>
+                  {isInstalled && <span className="badge badge-ok">{t("browse.installed")}</span>}
+                </div>
+                <button type="button" className="action-btn" onClick={onClose}>
+                  {t("action.close")}
+                </button>
+              </div>
 
-          {loading || !profile ? (
-            <div className="empty-state">
-              <p className="empty-copy">{t("profile.loading")}</p>
-            </div>
-          ) : (
+              {loading || !profile ? (
+                <ProfileSkeleton shape={profileShape} />
+              ) : (
             <div className="drawer-body">
               <div className="pf-meta">
                 <div className="profile-meta-bar">
@@ -266,26 +308,82 @@ export function ProfileModal({
                       ))}
                   </div>
                   <div className="pf-dl">
-                    <button
-                      type="button"
-                      className="btn-primary pf-dl-btn"
-                      disabled={!canDownload}
-                      aria-describedby={canDownload ? undefined : hintId}
-                      onClick={() => setPickerOpen(true)}
-                    >
-                      <ChipIcon d={ICONS.downloads} />
-                      {t("profile.download")}
-                    </button>
-                    {!canDownload && (
-                      <p className="pf-hint" id={hintId}>
-                        {modsDirExists ? t("profile.noFiles") : t("banner.missingDir.title")}
-                      </p>
+                    {installedMod ? (
+                      <div className="pf-installed-actions">
+                        <label
+                          className={`pf-toggle-btn${installedMod.enabled ? " is-enabled" : ""}`}
+                        >
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            className="switch"
+                            checked={installedMod.enabled}
+                            disabled={togglingInstalled}
+                            aria-disabled={togglingInstalled ? "true" : undefined}
+                            onChange={() => {
+                              if (!togglingInstalled) onToggleMod(installedMod);
+                            }}
+                          />
+                          <span>
+                            {installedMod.enabled
+                              ? t("profile.modEnabled")
+                              : t("profile.modDisabled")}
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          className="pf-delete-btn"
+                          onClick={() => onDeleteMod(installedMod)}
+                        >
+                          <ChipIcon d={ICONS.trash} />
+                          {t("profile.deleteMod")}
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-primary pf-dl-btn"
+                          disabled={!canDownload || isDownloading}
+                          aria-disabled={!canDownload || isDownloading ? "true" : undefined}
+                          aria-describedby={canDownload || isDownloading ? undefined : hintId}
+                          onClick={() => setPickerOpen(true)}
+                        >
+                          {isDownloading ? (
+                            <>
+                              <span className="spin" aria-hidden="true" />
+                              {t("profile.downloadingBtn")}
+                            </>
+                          ) : (
+                            <>
+                              <ChipIcon d={ICONS.downloads} />
+                              {t("profile.download")}
+                            </>
+                          )}
+                        </button>
+                        {!canDownload && (
+                          <p className="pf-hint" id={hintId}>
+                            {modsDirExists ? t("profile.noFiles") : t("banner.missingDir.title")}
+                          </p>
+                        )}
+                      </>
                     )}
-                    {profile.profile_url && (
-                      <button type="button" className="pf-link" onClick={handleOpenExternal}>
-                        {t("profile.openExternal")}
-                      </button>
-                    )}
+                    <div className="pf-links">
+                      {installedMod && canDownload && (
+                        <button
+                          type="button"
+                          className="pf-link"
+                          onClick={() => setPickerOpen(true)}
+                        >
+                          {t("profile.downloadMore")}
+                        </button>
+                      )}
+                      {profile.profile_url && (
+                        <button type="button" className="pf-link" onClick={handleOpenExternal}>
+                          {t("profile.openExternal")}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -296,25 +394,32 @@ export function ProfileModal({
                 aria-label={t("profile.tabsLabel")}
                 onKeyDown={handleTabKey}
               >
-                {TABS.map((k) => (
-                  <button
-                    key={k}
-                    id={tabId(k)}
-                    type="button"
-                    role="tab"
-                    className="tab-btn"
-                    aria-selected={tab === k}
-                    aria-controls={panelId}
-                    tabIndex={tab === k ? 0 : -1}
-                    onClick={() => selectTab(k)}
-                  >
-                    {k === "files"
+                {TABS.map((k) => {
+                  const label =
+                    k === "files"
                       ? t("profile.filesHeader", {
                           count: profile.files.length,
                         })
-                      : t(k === "overview" ? "profile.tabOverview" : "profile.tabChangelog")}
-                  </button>
-                ))}
+                      : t(k === "overview" ? "profile.tabOverview" : "profile.tabChangelog");
+                  return (
+                    <button
+                      key={k}
+                      id={tabId(k)}
+                      type="button"
+                      role="tab"
+                      className="tab-btn"
+                      aria-selected={tab === k}
+                      aria-controls={panelId}
+                      tabIndex={tab === k ? 0 : -1}
+                      onClick={() => selectTab(k)}
+                    >
+                      <span className="tab-label" data-text={label}>
+                        {label}
+                      </span>
+                      {tab === k && <TabIndicator layoutId="profile-tab-ind" />}
+                    </button>
+                  );
+                })}
               </div>
 
               <div
@@ -443,8 +548,10 @@ export function ProfileModal({
               </div>
             </div>
           )}
-        </div>
-      </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <DownloadFilesModal
         profile={pickerOpen ? profile : null}

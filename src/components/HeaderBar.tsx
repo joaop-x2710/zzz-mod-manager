@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
+import { motion } from "framer-motion";
 import { t } from "../i18n";
 import { KNOWN_RATINGS, type ContentMode } from "../contentMode";
 import type { DownloadProgress } from "../types/ipc";
 import { DownloadsMenu } from "./DownloadsMenu";
+import { TabIndicator } from "./ui/TabIndicator";
 
 export type AppTab = "library" | "browse" | "settings";
 
@@ -75,25 +77,31 @@ export function HeaderBar({
   return (
     <header ref={headerRef} className="topbar">
       <nav className="tabs" aria-label={t("nav.label")}>
-        {TABS.map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            className="tab-btn"
-            aria-current={activeTab === tab ? "page" : undefined}
-            onClick={() => onSelectTab(tab)}
-          >
-            {t(`nav.${tab}`)}
-            {tab === "library" && updateCount > 0 && (
-              <span
-                className="tab-badge tabular"
-                aria-label={t("header.updatesBadge", { count: updateCount })}
-              >
-                {updateCount}
+        {TABS.map((tab) => {
+          const label = t(`nav.${tab}`);
+          return (
+            <button
+              key={tab}
+              type="button"
+              className="tab-btn"
+              aria-current={activeTab === tab ? "page" : undefined}
+              onClick={() => onSelectTab(tab)}
+            >
+              <span className="tab-label" data-text={label}>
+                {label}
               </span>
-            )}
-          </button>
-        ))}
+              {tab === "library" && updateCount > 0 && (
+                <span
+                  className="tab-badge tabular"
+                  aria-label={t("header.updatesBadge", { count: updateCount })}
+                >
+                  {updateCount}
+                </span>
+              )}
+              {activeTab === tab && <TabIndicator layoutId="header-tab-ind" />}
+            </button>
+          );
+        })}
       </nav>
 
       <div className="actions">
@@ -168,6 +176,14 @@ export function HeaderBar({
                     checked={contentMode === mode}
                     onChange={() => onChangeContentMode(mode)}
                   />
+                  {contentMode === mode && (
+                    <motion.span
+                      layoutId="cf-seg-ind"
+                      className="seg-thumb"
+                      aria-hidden="true"
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                    />
+                  )}
                   {t(`content.mode.${mode}`)}
                 </label>
               ))}

@@ -4,7 +4,9 @@ import type {
   ConflictPolicy,
   DownloadCountEntry,
   DownloadMode,
+  KeybindField,
   LibraryModDto,
+  ModKeybind,
   ModProfile,
   ModSummary,
   ModUpdate,
@@ -182,6 +184,20 @@ export function loadFirst(modId: string, groupModIds: string[]): Promise<Record<
 
 export function setOverlapOk(key: string, ok: boolean): Promise<void> {
   return invoke<void>("set_overlap_ok", { key, ok });
+}
+
+export function getModKeybinds(modId: string): Promise<ModKeybind[]> {
+  return invoke<ModKeybind[]>("get_mod_keybinds", { modId });
+}
+
+export function setModKeybind(
+  modId: string,
+  file: string,
+  section: string,
+  field: KeybindField,
+  value: string,
+): Promise<void> {
+  return invoke<void>("set_mod_keybind", { modId, file, section, field, value });
 }
 
 export function openModFolder(id: string | null): Promise<void> {

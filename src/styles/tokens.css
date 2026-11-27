@@ -1,85 +1,120 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-info: var(--info);
+  --color-warning: var(--warning);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --radius-lg: var(--radius-lg);
+  --radius-md: var(--radius-md);
+  --radius-sm: var(--radius-sm);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+/* ZZZ Mod Manager v3 tokens */
 :root {
-  /* background and layers: white with alpha over the background, never a new solid grey */
-  --bg: #0E0F0C;
-  --layer-1: rgb(255 255 255 / .04);   /* columns, panels */
-  --layer-2: rgb(255 255 255 / .07);   /* cards, highlighted rows */
-  --layer-3: rgb(255 255 255 / .11);   /* hover */
-  --raised: #171814;                    /* modal and popover: opaque, over the backdrop */
-  --line: rgb(255 255 255 / .08);
-  --line-strong: rgb(255 255 255 / .14);
-  --edge: inset 0 1px 0 rgb(255 255 255 / .08);   /* light edge on top of layers */
-  --shadow-pop: 0 1.5rem 3rem -1rem rgb(0 0 0 / .75), 0 0 0 1px var(--line-strong);
-  --overlay: rgb(5 6 4 / .72);
+  color-scheme: dark;
 
-  --fg: #E6E7E1;
-  --fg-strong: #FFFFFF;
-  --muted: #8E9087;
+  /* Deep black surfaces (close to #0E0F0C / #111), subtle elevation steps */
+  --background: oklch(0.115 0.003 115);
+  --card: oklch(0.142 0.004 115);
+  --popover: oklch(0.168 0.004 115);
+  --muted: oklch(0.195 0.005 115);
+  --accent: oklch(1 0 0 / 0.045);          /* hover fill */
+  --accent-strong: oklch(1 0 0 / 0.08);    /* pressed / selected fill */
+  --overlay: oklch(0.1 0.004 115 / 0.72);
 
-  /* each color has one role */
-  --accent: #E8FF2A;        /* action */
-  --accent-soft: color-mix(in srgb, var(--accent) 8%, transparent);
-  --accent-fg: #0E0F0C;
-  --accent-hover: #f3ff70;
-  --info: #3FE0D0;          /* information, download in progress */
-  --info-soft: color-mix(in srgb, var(--info) 10%, transparent);
-  --warn: #FF5A3C;          /* conflict, error, destructive */
-  --warn-soft: color-mix(in srgb, var(--warn) 10%, transparent);
-  --warn-fg: #ffd5cd;
-  --ok: #5CE08A;            /* installed, done */
-  --signal: #FF3D8B;        /* only inside the Signal; never in static UI */
+  /* Text */
+  --foreground: oklch(0.96 0.003 115);
+  --muted-foreground: oklch(0.7 0.008 115);
+  --subtle-foreground: oklch(0.56 0.008 115);
 
-  --radius: 0;
-  --cut: .75rem;            /* CTA bevel */
+  /* Lines */
+  --border: oklch(1 0 0 / 0.08);
+  --border-strong: oklch(1 0 0 / 0.15);
+  --input: oklch(1 0 0 / 0.11);
+  --edge: inset 0 1px 0 oklch(1 0 0 / 0.045);
 
-  --font-display: "Inter Tight", "Segoe UI", sans-serif;
-  --font-sans: "Inter Tight", "Segoe UI", sans-serif;
-  --font-num: var(--font-sans);
-  /* Uppercase only on headings and tabs */
-  --label-case: uppercase;
-  --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, monospace;
+  /* ZZZ yellow (#E8FF2A = oklch(0.951 0.21 116.3)): primary CTA, active switch, active tab, focus */
+  --primary: oklch(0.951 0.21 116.3);
+  --primary-hover: oklch(0.92 0.2 116.3);
+  --primary-foreground: oklch(0.16 0.03 116);
+  --ring: oklch(0.951 0.21 116.3 / 0.75);
 
-  --text-xs: .8125rem;
-  --text-sm: .875rem;
-  --text-md: 1rem;
-  --text-lg: 1.125rem;
-  --text-xl: 1.375rem;
-  --text-2xl: 1.75rem;
+  /* Contained semantic roles */
+  --info: oklch(0.8 0.11 215);             /* download, progress, update */
+  --warning: oklch(0.78 0.15 65);          /* conflict, overlap */
+  --destructive: oklch(0.68 0.19 25);      /* delete, error */
+  --success: oklch(0.78 0.13 155);         /* installed, detected */
 
-  --space-1: .25rem;
-  --space-2: .5rem;
-  --space-3: .75rem;
+  /* Technical near-square radius (2 to 4px) */
+  --radius-lg: 4px;
+  --radius: 4px;
+  --radius-md: 3px;
+  --radius-sm: 2px;
+
+  /* Shadow only on modals, popovers and toasts */
+  --shadow-pop: 0 0 0 1px oklch(0 0 0 / 0.35), 0 12px 32px -8px oklch(0 0 0 / 0.72);
+  --shadow-modal: 0 0 0 1px oklch(0 0 0 / 0.4), 0 24px 64px -12px oklch(0 0 0 / 0.85);
+
+  /* Motion: one curve for the whole product */
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur: 180ms;
+  --dur-slow: 240ms;
+
+  --font-sans: "Inter Tight", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Typography & layout rhythm */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.375rem;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
   --space-4: 1rem;
-  --space-5: 1.5rem;
-  --space-6: 2rem;
+  --space-5: 1.25rem;
+  --space-6: 1.75rem;
 
   --control-sm: 2.25rem;
-  --control-md: 2.5rem;
-  --control-lg: 3rem;
+  --control-md: 2.25rem;
+  --control-lg: 2.75rem;
   --row-sm: 2.75rem;
   --row-md: 3.5rem;
   --topbar-h: 3.5rem;
-  --colhead-h: 3rem;
-  --hit-slop: .375rem;
-
-  --ease-ui: cubic-bezier(.16, 1, .3, 1);
-  --ease-out: var(--ease-ui);
-  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
-  --dur-fast: 150ms;
-  --dur-base: 200ms;
-  --dur-slow: 300ms;
-
-  /* alias v1.1: remover no VM */
-  --panel: var(--raised);
-  --panel-alt: var(--raised);
-  --panel-hover: var(--layer-3);
-  --accent-bg: var(--accent-soft);
-  --accent-drop-bg: var(--accent-soft);
-  --warn-bg: var(--warn-soft);
-
-  color-scheme: dark;
+  --colhead-h: 3.25rem;
+  --hit-slop: 0.375rem;
 }
 
 /* Adaptive base: 1080p = 16px, QHD = 18px. --screen-w is set once in main.tsx. */
 html {
   font-size: clamp(15px, calc(16px + (var(--screen-w, 1920px) - 1920px) / 320), 18px);
+  background: var(--background);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
+  }
 }

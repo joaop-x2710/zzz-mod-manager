@@ -62,11 +62,7 @@ import { ConflictModal, type PendingConflictState } from "./components/ConflictM
 import { SettingsView } from "./components/SettingsView";
 import { DeleteModModal } from "./components/DeleteModModal";
 import { ReinstallModal } from "./components/ReinstallModal";
-
-interface Notice {
-  kind: "warn" | "info";
-  text: string;
-}
+import { ToastStack, type ToastItem, type ToastTone } from "./components/ui/ToastStack";
 
 interface DownloadImportError {
   job_id: number;
@@ -77,6 +73,7 @@ interface DownloadImportError {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("library");
+  const [libraryCharacter, setLibraryCharacter] = useState<string>("__ALL__");
   const [settings, setSettings] = useState<SettingsDto>({
     mods_dir: null,
     mods_dir_exists: false,
@@ -91,6 +88,37 @@ export function App() {
   const [libraryPane, setLibraryPane] = useState<LibraryPane>("mods");
   const [overlaps, setOverlaps] = useState<OverlapGroup[]>([]);
   const [loadFirstBusyId, setLoadFirstBusyId] = useState<string | null>(null);
+
+  type NavEntry = { tab: AppTab; libraryPane: LibraryPane; libraryCharacter: string };
+  const navHistoryRef = useRef<NavEntry[]>([
+    { tab: "library", libraryPane: "mods", libraryCharacter: "__ALL__" },
+  ]);
+  const navIndexRef = useRef(0);
+
+  const navigateTo = useCallback((patch: Partial<NavEntry>) => {
+    const history = navHistoryRef.current;
+    const current = history[navIndexRef.current];
+    const next: NavEntry = {
+      tab: patch.tab ?? current.tab,
+      libraryPane: patch.libraryPane ?? current.libraryPane,
+      libraryCharacter: patch.libraryCharacter ?? current.libraryCharacter,
+    };
+    if (
+      next.tab === current.tab &&
+      next.libraryPane === current.libraryPane &&
+      next.libraryCharacter === current.libraryCharacter
+    ) {
+      return;
+    }
+    const truncated = history.slice(0, navIndexRef.current + 1);
+    truncated.push(next);
+    if (truncated.length > 50) truncated.shift();
+    navHistoryRef.current = truncated;
+    navIndexRef.current = truncated.length - 1;
+    setActiveTab(next.tab);
+    setLibraryPane(next.libraryPane);
+    setLibraryCharacter(next.libraryCharacter);
+  }, []);
 
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [busyToggleIds, setBusyToggleIds] = useState<Set<string>>(new Set());
@@ -124,19 +152,35 @@ export function App() {
     });
   }, []);
   const [windowDropActive, setWindowDropActive] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastIdRef = useRef(0);
 
-  const reportError = useCallback((text: string) => {
-    setNotice({ kind: "warn", text });
+  const pushToast = useCallback((tone: ToastTone, text: string, title?: string) => {
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev.slice(-3), { id, tone, title, text }]);
   }, []);
 
-  const reportShaderFixes = useCallback((report: ShaderFixesReport) => {
-    const parts = [];
-    if (report.skipped_conflicts.length > 0)
-      parts.push(t("shaderfixes.skipped", { count: report.skipped_conflicts.length }));
-    if (report.failed.length > 0) parts.push(t("shaderfixes.failed", { count: report.failed.length }));
-    if (parts.length > 0) setNotice({ kind: "warn", text: parts.join(" ") });
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
+
+  const reportError = useCallback(
+    (text: string) => {
+      pushToast("err", text);
+    },
+    [pushToast],
+  );
+
+  const reportShaderFixes = useCallback(
+    (report: ShaderFixesReport) => {
+      const parts = [];
+      if (report.skipped_conflicts.length > 0)
+        parts.push(t("shaderfixes.skipped", { count: report.skipped_conflicts.length }));
+      if (report.failed.length > 0) parts.push(t("shaderfixes.failed", { count: report.failed.length }));
+      if (parts.length > 0) pushToast("warn", parts.join(" "));
+    },
+    [pushToast],
+  );
 
   const refreshLibrary = useCallback(async () => {
     const overlapsDone = getOverlaps().then(setOverlaps, (err) => reportError(formatError(err)));
@@ -205,8 +249,9 @@ export function App() {
 
     void listen<DownloadImportError>("download://import_error", (event) => {
       // Completed is not installed: this can arrive after the job finished and turns the row into an error.
-      const { job_id, error } = event.payload;
+      const { job_id, file_name, error } = event.payload;
       setImportErrors((prev) => new Map(prev).set(job_id, error));
+      pushToast("err", t("downloads.importFailed", { name: file_name, error }));
     }).then((fn) => {
       if (disposed) fn();
       else unlistenImportError = fn;
@@ -246,10 +291,7 @@ export function App() {
           if (paths.length > 0) {
             void importPaths(paths)
               .then((imported) => {
-                setNotice({
-                  kind: "info",
-                  text: t("status.imported", { count: imported.length }),
-                });
+                pushToast("ok", t("status.imported", { count: imported.length }));
                 if (imported[0]) setSelectedModId(imported[0].id);
                 return refreshLibrary();
               })
@@ -271,7 +313,7 @@ export function App() {
       unlistenShaderFixes?.();
       unlistenDragDrop?.();
     };
-  }, [refreshLibrary, reportError, reportShaderFixes]);
+  }, [refreshLibrary, reportError, reportShaderFixes, pushToast]);
 
   const installedGbIds = useMemo(() => {
     const set = new Set<number>();
@@ -308,13 +350,12 @@ export function App() {
     try {
       const updatedIds = await checkUpdatesNow();
       await refreshLibrary();
-      setNotice({
-        kind: "info",
-        text:
-          updatedIds.length > 0
-            ? t("status.updatesFound", { count: updatedIds.length })
-            : t("status.updatesNone"),
-      });
+      pushToast(
+        updatedIds.length > 0 ? "info" : "ok",
+        updatedIds.length > 0
+          ? t("status.updatesFound", { count: updatedIds.length })
+          : t("status.updatesNone"),
+      );
     } catch (err) {
       reportError(formatError(err));
     } finally {
@@ -337,10 +378,7 @@ export function App() {
       const paths = Array.isArray(selected) ? selected : [selected];
       if (paths.length === 0) return;
       const imported = await importPaths(paths);
-      setNotice({
-        kind: "info",
-        text: t("status.imported", { count: imported.length }),
-      });
+      pushToast("ok", t("status.imported", { count: imported.length }));
       if (imported[0]) setSelectedModId(imported[0].id);
       await refreshLibrary();
     } catch (err) {
@@ -358,10 +396,7 @@ export function App() {
       const paths = Array.isArray(selected) ? selected : [selected];
       if (paths.length === 0) return;
       const imported = await importPaths(paths);
-      setNotice({
-        kind: "info",
-        text: t("status.imported", { count: imported.length }),
-      });
+      pushToast("ok", t("status.imported", { count: imported.length }));
       if (imported[0]) setSelectedModId(imported[0].id);
       await refreshLibrary();
     } catch (err) {
@@ -478,12 +513,12 @@ export function App() {
         setSelectedModId(updated.id);
       }
       await refreshLibrary();
-      setNotice({
-        kind: "info",
-        text: t("status.updatedMod", {
+      pushToast(
+        "ok",
+        t("status.updatedMod", {
           name: updated.meta?.title || updated.display_name,
         }),
-      });
+      );
     } catch (err) {
       reportError(formatError(err));
     } finally {
@@ -535,7 +570,7 @@ export function App() {
       await deleteMod(target.id);
       if (selectedModId === target.id) setSelectedModId(null);
       setDeleteTarget(null);
-      setNotice({ kind: "info", text: t("delete.done", { name: target.meta?.title || target.display_name }) });
+      pushToast("ok", t("delete.done", { name: target.meta?.title || target.display_name }));
     } catch (err) {
       setDeleteError(formatError(err));
     } finally {
@@ -595,11 +630,85 @@ export function App() {
     }
   };
 
+  // Mouse side buttons (Back = 3, Forward = 4) and Alt+Arrow navigation.
+  useEffect(() => {
+    const applyEntry = (entry: NavEntry) => {
+      setActiveTab(entry.tab);
+      setLibraryPane(entry.libraryPane);
+      setLibraryCharacter(entry.libraryCharacter);
+    };
+
+    const goBack = () => {
+      if (profileModId !== null) {
+        profileReqIdRef.current += 1;
+        setProfileModId(null);
+        setProfileData(null);
+        setProfileLoading(false);
+        return;
+      }
+      if (pendingConflict !== null && !resolvingConflict) {
+        setPendingConflict(null);
+        return;
+      }
+      if (deleteTarget !== null && !deleting) {
+        setDeleteTarget(null);
+        return;
+      }
+      if (reinstallTarget !== null) {
+        setReinstallTarget(null);
+        return;
+      }
+      if (navIndexRef.current > 0) {
+        navIndexRef.current -= 1;
+        applyEntry(navHistoryRef.current[navIndexRef.current]);
+      }
+    };
+
+    const goForward = () => {
+      if (navIndexRef.current < navHistoryRef.current.length - 1) {
+        navIndexRef.current += 1;
+        applyEntry(navHistoryRef.current[navIndexRef.current]);
+      }
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 3 || e.button === 4) e.preventDefault();
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        goBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        goForward();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goBack();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        goForward();
+      }
+    };
+
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [profileModId, pendingConflict, resolvingConflict, deleteTarget, deleting, reinstallTarget]);
+
   return (
     <div className="app-shell">
       <HeaderBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => navigateTo({ tab })}
         onCheckUpdates={handleCheckUpdates}
         checkingUpdates={checkingUpdates}
         onImportArchives={handleImportArchives}
@@ -630,7 +739,7 @@ export function App() {
         onClearFinished={() =>
           setJobs((prev) => prev.filter((j) => isDownloadActive(j.status)))
         }
-        onGoBrowse={() => setActiveTab("browse")}
+        onGoBrowse={() => navigateTo({ tab: "browse" })}
       />
 
       <div className="banner-stack">
@@ -642,26 +751,15 @@ export function App() {
             {t("banner.corruptMeta", { count: corruptMetaCount })}
           </div>
         )}
-        {notice && (
-          <div
-            className={`banner ${notice.kind === "warn" ? "banner-warn" : "banner-info"}`}
-            role={notice.kind === "warn" ? "alert" : "status"}
-          >
-            <span>{notice.text}</span>
-            <button
-              type="button"
-              className="mini-btn"
-              onClick={() => setNotice(null)}
-            >
-              {t("action.dismiss")}
-            </button>
-          </div>
-        )}
       </div>
 
       <main className="app-main">
         {activeTab === "library" && (
-          <LibraryTabs pane={libraryPane} onSelect={setLibraryPane} overlapCount={overlapCount} />
+          <LibraryTabs
+            pane={libraryPane}
+            onSelect={(pane) => navigateTo({ tab: "library", libraryPane: pane })}
+            overlapCount={overlapCount}
+          />
         )}
         {activeTab === "library" && (
           <div className="lib-panel" id={LIB_PANEL_ID} role="tabpanel" aria-labelledby={libTabId(libraryPane)}>
@@ -679,6 +777,10 @@ export function App() {
                 loading={libraryLoading}
                 modsDirExists={settings.mods_dir_exists}
                 selectedModId={selectedModId}
+                selectedCharacter={libraryCharacter}
+                onSelectCharacter={(charName) =>
+                  navigateTo({ tab: "library", libraryPane: "mods", libraryCharacter: charName })
+                }
                 onSelectMod={setSelectedModId}
                 onToggleMod={handleToggleMod}
                 onAssignCharacter={handleAssignCharacter}
@@ -691,11 +793,16 @@ export function App() {
                 onReinstallMod={setReinstallTarget}
                 onImportArchives={handleImportArchives}
                 onImportFolders={handleImportFolders}
-                onGoBrowse={() => setActiveTab("browse")}
-                onGoSettings={() => setActiveTab("settings")}
+                onGoBrowse={() => navigateTo({ tab: "browse" })}
+                onGoSettings={() => navigateTo({ tab: "settings" })}
                 busyToggleIds={busyToggleIds}
                 busyUpdateIds={busyUpdateIds}
                 knownCharacterCategories={knownCharacterCategories}
+                categories={categories}
+                overlapCount={overlapCount}
+                checkingUpdates={checkingUpdates}
+                onOpenOverlaps={() => navigateTo({ tab: "library", libraryPane: "overlaps" })}
+                onCheckUpdates={handleCheckUpdates}
               />
             )}
           </div>
@@ -729,6 +836,21 @@ export function App() {
         profile={profileData}
         loading={profileLoading}
         isInstalled={profileModId !== null && installedGbIds.has(profileModId)}
+        isDownloading={
+          profileModId !== null &&
+          jobs.some((j) => j.mod_id === profileModId && isDownloadActive(j.status))
+        }
+        installedMod={
+          profileModId !== null
+            ? (mods.find((m) => m.meta?.gb_id === profileModId && m.enabled) ??
+              mods.find((m) => m.meta?.gb_id === profileModId) ??
+              null)
+            : null
+        }
+        togglingInstalled={
+          profileModId !== null &&
+          mods.some((m) => m.meta?.gb_id === profileModId && busyToggleIds.has(m.id))
+        }
         modsDirExists={settings.mods_dir_exists}
         onClose={() => {
           profileReqIdRef.current += 1;
@@ -737,6 +859,11 @@ export function App() {
           setProfileLoading(false);
         }}
         onDownload={handleDownload}
+        onToggleMod={handleToggleMod}
+        onDeleteMod={(mod) => {
+          setDeleteError(null);
+          setDeleteTarget(mod);
+        }}
       />
 
       <ConflictModal
@@ -768,6 +895,8 @@ export function App() {
           <div className="drop-overlay-sub">{t("drop.subtitle")}</div>
         </div>
       )}
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

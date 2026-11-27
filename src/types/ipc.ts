@@ -238,3 +238,24 @@ export interface DownloadCountEntry {
   id: number;
   download_count: number;
 }
+
+export type KeybindField = "key" | "back";
+
+export interface KeybindVar {
+  name: string;
+  values: string[];
+}
+
+export interface ModKeybind {
+  file: string;
+  section: string;
+  label: string;
+  key: string | null;
+  key_line: number | null;
+  back: string | null;
+  back_line: number | null;
+  kind: string | null;
+  vars: KeybindVar[];
+  original_key: string | null;
+  original_back: string | null;
+}

@@ -24,13 +24,13 @@ function statusLabel(status: DownloadStatus): { text: string; tone: string } {
   if (status === "Queued") return { text: t("queue.statusQueued"), tone: "badge-muted" };
   if (status === "Probing") return { text: t("queue.statusProbing"), tone: "badge-muted" };
   if (status === "Downloading")
-    return { text: t("queue.statusDownloading"), tone: "badge-accent" };
+    return { text: t("queue.statusDownloading"), tone: "badge-info" };
   if (status === "Verifying")
-    return { text: t("queue.statusVerifying"), tone: "badge-accent" };
+    return { text: t("queue.statusVerifying"), tone: "badge-info" };
   if (status === "Completed") return { text: t("queue.statusCompleted"), tone: "badge-ok" };
   if (status === "Cancelled")
     return { text: t("queue.statusCancelled"), tone: "badge-muted" };
-  return { text: t("queue.statusFailed"), tone: "badge-warn" };
+  return { text: t("queue.statusFailed"), tone: "badge-danger" };
 }
 
 function splitName(name: string): [string, string] {
@@ -198,15 +198,19 @@ export function DownloadsMenu({
             : t("downloads.button")
         }
       >
-        {t("downloads.button")}
-        {active.length > 0 && <span className="dl-count tabular">{active.length}</span>}
         {active.length > 0 && (
-          <span
-            className={`dl-agg${aggIndeterminate ? " is-indeterminate" : ""}`}
+          <svg
+            className={`dl-ring${aggIndeterminate ? " is-indeterminate" : ""}`}
+            viewBox="0 0 20 20"
             style={{ "--p": aggP } as CSSProperties}
             aria-hidden="true"
-          />
+          >
+            <circle className="track" cx="10" cy="10" r="7.5" pathLength={100} />
+            <circle className="bar" cx="10" cy="10" r="7.5" pathLength={100} />
+          </svg>
         )}
+        {t("downloads.button")}
+        {active.length > 0 && <span className="dl-count tabular">{active.length}</span>}
       </button>
 
       <span className="visually-hidden" aria-live="polite">

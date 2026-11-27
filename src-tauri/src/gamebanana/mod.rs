@@ -164,7 +164,7 @@ impl GameBananaClient {
 
     pub async fn trending(&self) -> Result<Vec<TopSub>, GbError> {
         let url = format!("{}/Game/{ZZZ_GAME_ID}/TopSubs", self.apiv11_base);
-        self.cached_fetch("trending", DEFAULT_TTL_SECS, || async {
+        self.cached_fetch("trending_mods", DEFAULT_TTL_SECS, || async {
             let body = self.get_with_retry(&url, &[]).await?;
             parse_top_subs(&body)
         })
@@ -1047,6 +1047,17 @@ mod tests {
         assert_eq!(subs[0].root_category.as_deref(), Some("Character Skins"));
         assert!(subs[0].image_url.as_deref().unwrap().contains("800-90_"));
         assert!(subs[0].thumb_url.as_deref().unwrap().contains("220-90_"));
+
+        let filtered = parse_top_subs(
+            r#"[
+                {"_idRow": 1, "_sModelName": "Mod", "_sName": "Real Mod"},
+                {"_idRow": 2, "_sModelName": "Wip", "_sName": "Teaser WIP"},
+                {"_idRow": 3, "_sModelName": "Request", "_sName": "Mod Request"}
+            ]"#,
+        )
+        .expect("topsubs filter");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, 1);
 
         let roots =
             parse_root_categories(include_str!("../../tests/fixtures/gb_game_profile.json"))

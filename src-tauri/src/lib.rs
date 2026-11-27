@@ -63,6 +63,8 @@ pub fn run() {
             commands::get_overlaps,
             commands::load_first,
             commands::set_overlap_ok,
+            commands::get_mod_keybinds,
+            commands::set_mod_keybind,
             commands::open_mod_folder,
             commands::check_updates_now,
         ])

@@ -499,6 +499,8 @@ struct RawGameProfile {
 struct RawTopSub {
     #[serde(rename = "_idRow")]
     id: u64,
+    #[serde(rename = "_sModelName", default)]
+    model_name: String,
     #[serde(rename = "_sName")]
     name: String,
     #[serde(rename = "_sProfileUrl", default)]
@@ -638,6 +640,11 @@ pub(crate) fn parse_top_subs(json: &str) -> Result<Vec<TopSub>, GbError> {
     let raw: Vec<RawTopSub> = serde_json::from_str(json)?;
     Ok(raw
         .into_iter()
+        // TopSubs includes non-Mod submissions (Wip, Request, Thread) whose IDs collide with Mod IDs.
+        .filter(|t| {
+            t.model_name.eq_ignore_ascii_case("Mod")
+                || (t.model_name.is_empty() && t.profile_url.contains("/mods/"))
+        })
         .map(|t| TopSub {
             id: t.id,
             name: t.name,

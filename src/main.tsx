@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { MotionConfig } from "framer-motion";
 // Subset files carry no unicode-range; latin is imported last so it wins for basic Latin.
 import "@fontsource/inter-tight/latin-ext-400.css";
 import "@fontsource/inter-tight/latin-ext-500.css";
@@ -31,6 +32,8 @@ addEventListener("pointerdown", () => delete document.documentElement.dataset.kb
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <MotionConfig reducedMotion="user">
+      <App />
+    </MotionConfig>
   </React.StrictMode>,
 );

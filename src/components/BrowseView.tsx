@@ -14,6 +14,15 @@ import {
 import { formatError, sanitizeHtmlToText } from "../utils/format";
 import type { ContentMode } from "../contentMode";
 import { Thumb } from "./Thumb";
+import { TabIndicator } from "./ui/TabIndicator";
+import {
+  BrowseGridSkeleton,
+  BrowseTrendingSkeleton,
+  loadBrowseHomeShape,
+  loadBrowseListShape,
+  saveBrowseHomeShape,
+  saveBrowseListShape,
+} from "./ui/AdaptiveSkeleton";
 
 interface BrowseViewProps {
   categories: Category[];
@@ -388,7 +397,10 @@ export function BrowseView({
       <div className="browse-main">
         <nav className="catbar" aria-label={t("browse.categoriesHeader")}>
           <button type="button" aria-current={view === "home" ? "page" : undefined} onClick={() => openView("home")}>
-            {t("browse.home")}
+            <span className="tab-label" data-text={t("browse.home")}>
+              {t("browse.home")}
+            </span>
+            {view === "home" && <TabIndicator layoutId="browse-cat-ind" />}
           </button>
           {roots.map((r) => (
             <button
@@ -397,7 +409,10 @@ export function BrowseView({
               aria-current={view === r.id ? "page" : undefined}
               onClick={() => openView(r.id)}
             >
-              {r.name}
+              <span className="tab-label" data-text={r.name}>
+                {r.name}
+              </span>
+              {view === r.id && <TabIndicator layoutId="browse-cat-ind" />}
             </button>
           ))}
         </nav>
@@ -572,7 +587,7 @@ function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installe
         <Thumb src={mod.thumb_url} alt={mod.name} />
         {blurred && <ReviewButton tile={tile} filter={filter} />}
       </div>
-      {installed && <span className="badge badge-accent card-badge">{t("browse.installed")}</span>}
+      {installed && <span className="badge badge-ok card-badge">{t("browse.installed")}</span>}
       <h3>
         <button type="button" className="card-open" onClick={() => onOpen(mod.id)}>
           <span className="card-title">{mod.name}</span>
@@ -584,16 +599,6 @@ function ModCard({ mod, installed, filter, onOpen }: { mod: ModSummary; installe
         <span>{t("browse.likes", { count: num(mod.like_count) })}</span>
       </p>
     </article>
-  );
-}
-
-function SkeletonCard() {
-  return (
-    <div className="card is-skeleton" aria-hidden="true">
-      <div className="thumb" data-state="loading" />
-      <div className="sk-line" />
-      <div className="sk-line short" />
-    </div>
   );
 }
 
@@ -652,6 +657,7 @@ function Home({
   const [trendTry, setTrendTry] = useState(0);
   const [descs, setDescs] = useState<Record<number, string>>({});
   const [clicks, setClicks] = useState(0);
+  const [homeShape] = useState(loadBrowseHomeShape);
 
   useEffect(() => {
     let cancelled = false;
@@ -732,6 +738,18 @@ function Home({
     if (!feed.loading && shownKey) filter.wantDownloads(shownKey.split(",").map(Number));
   }, [shownKey, feed.loading, filter.wantDownloads]);
 
+  useEffect(() => {
+    if (trending && visible.length > 0) {
+      saveBrowseHomeShape({ heroes: heroes.length, rail: Math.min(8, rail.length) });
+    }
+  }, [trending, visible.length, heroes.length, rail.length]);
+
+  useEffect(() => {
+    if (!feed.loading && liked.length > 0) {
+      saveBrowseHomeShape({ liked: liked.length });
+    }
+  }, [feed.loading, liked.length]);
+
   return (
     <div className="home">
       <section className="trend-panel" aria-labelledby="h-trending">
@@ -744,10 +762,7 @@ function Home({
         {trendError ? (
           <LoadError onRetry={() => setTrendTry((n) => n + 1)} />
         ) : !trending ? (
-          <div className="heroes" aria-busy="true">
-            <div className="hero thumb" data-state="loading" />
-            <div className="hero thumb" data-state="loading" />
-          </div>
+          <BrowseTrendingSkeleton shape={homeShape} />
         ) : (
           <>
             <div className="heroes">
@@ -768,7 +783,9 @@ function Home({
           {liked.map((m) => (
             <ModCard key={m.id} mod={m} installed={installedGbIds.has(m.id)} filter={filter} onOpen={onOpen} />
           ))}
-          {feed.loading && Array.from({ length: perPage }, (_, i) => <SkeletonCard key={`sk${i}`} />)}
+          {feed.loading && (
+            <BrowseGridSkeleton count={feed.items.length === 0 ? homeShape.liked : perPage} />
+          )}
         </div>
         {feed.error && <LoadError onRetry={loadNext} />}
         <div className="more-row">
@@ -952,9 +969,15 @@ function Listing({
   // Hide: no "empty" while the ratings that could reveal mods are still loading.
   const waiting = filter.mode === "hide" && feed.items.some((m) => filter.waiting(m.id));
 
-  // Skeletons on a fresh list match the last card count seen, so a reload does not jump.
-  const lastCountRef = useRef(12);
-  if (visible.length > 0) lastCountRef.current = Math.min(50, Math.max(12, visible.length));
+  // Skeletons on a fresh list match the last persisted card count, so a reload does not jump.
+  const lastCountRef = useRef(loadBrowseListShape().count);
+  useEffect(() => {
+    if (visible.length > 0) {
+      const clamped = Math.min(36, Math.max(4, visible.length));
+      lastCountRef.current = clamped;
+      saveBrowseListShape(clamped);
+    }
+  }, [visible.length]);
   const skeletons = feed.items.length === 0 ? lastCountRef.current : perPage;
 
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -1033,7 +1056,7 @@ function Listing({
           {visible.map((m) => (
             <ModCard key={m.id} mod={m} installed={installedGbIds.has(m.id)} filter={filter} onOpen={onOpen} />
           ))}
-          {loading && Array.from({ length: skeletons }, (_, i) => <SkeletonCard key={`sk${i}`} />)}
+          {loading && <BrowseGridSkeleton count={skeletons} />}
         </div>
       )}
       {error && <LoadError onRetry={loadNext} />}

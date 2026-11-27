@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { AnimatePresence, motion } from "framer-motion";
 import { t } from "../i18n";
 import type { ConflictPolicy, ConflictReport, LibraryModDto } from "../types/ipc";
 import { formatEpochDate } from "../utils/format";
@@ -180,12 +181,10 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
     return () => window.removeEventListener("keydown", handleKey);
   }, [open, locked, onCancel]);
 
-  if (!pending) return null;
-
-  const target = mods.find((m) => m.id === pending.modId);
-  const targetName = target?.meta?.title || target?.display_name || pending.modName;
-  const count = pending.conflicts.length;
-  const allHashes = [...new Set(pending.conflicts.flatMap((c) => c.hashes))];
+  const target = pending ? mods.find((m) => m.id === pending.modId) : undefined;
+  const targetName = target?.meta?.title || target?.display_name || pending?.modName || "";
+  const count = pending?.conflicts.length ?? 0;
+  const allHashes = pending ? [...new Set(pending.conflicts.flatMap((c) => c.hashes))] : [];
   const resolve = (policy: ConflictPolicy) => {
     setChoice(policy);
     onResolve(policy, false);
@@ -247,23 +246,34 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
   const swapping = busy && choice === "Replace";
 
   return (
-    <div
-      ref={backdropRef}
-      className="modal-backdrop cx-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !locked) onCancel();
-      }}
-    >
-      <div
-        ref={panelRef}
-        className={`cx${animating ? " is-swapping" : ""}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={subId}
-        aria-busy={busy}
-        tabIndex={-1}
-      >
+    <AnimatePresence>
+      {pending && (
+        <motion.div
+          key="conflict-modal"
+          ref={backdropRef}
+          className="modal-backdrop cx-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !locked) onCancel();
+          }}
+        >
+          <motion.div
+            ref={panelRef}
+            className={`cx${animating ? " is-swapping" : ""}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            aria-describedby={subId}
+            aria-busy={busy}
+            tabIndex={-1}
+            initial={{ opacity: 0, scale: 0.97 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.97 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          >
         <header className="cx-head">
           <Thumb
             src={target?.preview_path ? convertFileSrc(target.preview_path) : null}
@@ -353,7 +363,9 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
             <span>{t(swapping ? "conflict.swapping" : "conflict.swap")}</span>
           </button>
         </footer>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

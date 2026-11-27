@@ -18,6 +18,7 @@ use crate::gamebanana::{
     DownloadCountEntry, ModProfile, ModSummary, ModUpdate, Page, RatingsEntry, RootCategory, Sort, TopSub,
 };
 use crate::ini::conflicts::{ConflictIndex, ConflictReport};
+use crate::ini::keybinds::{self, KeybindIndex, ModKeybind};
 use crate::ini::overlaps::{self, LAST_LOADED_WINS, OverlapGroup, OverlapIndex};
 use crate::library::{self, ModEntry, ZmmMeta};
 use crate::updates;
@@ -191,6 +192,7 @@ pub struct AppState {
     pub gb: Arc<GameBananaClient>,
     pub downloader: DownloadManager,
     pub conflicts: Arc<Mutex<ConflictIndex>>,
+    pub keybinds: Arc<Mutex<KeybindIndex>>,
     pub overlaps: Arc<Mutex<OverlapIndex>>,
     pub remote_dates: Arc<Mutex<HashMap<u64, ItemDate>>>,
     pub app_data_dir: PathBuf,
@@ -206,6 +208,7 @@ impl AppState {
             gb: Arc::new(gb),
             downloader: DownloadManager::new(),
             conflicts: Arc::new(Mutex::new(ConflictIndex::new())),
+            keybinds: Arc::new(Mutex::new(KeybindIndex::new())),
             overlaps: Arc::new(Mutex::new(OverlapIndex::new())),
             remote_dates: Arc::new(Mutex::new(HashMap::new())),
             app_data_dir,
@@ -1034,13 +1037,19 @@ pub async fn download(
                 .then(|| library::import::variant_folder_name(&profile.name, &target_file.name));
             let import_src = archive_path.clone();
             let import_mods_dir = mods_dir.clone();
-            let imported = tokio::task::spawn_blocking(move || {
-                library::import::import_archive_or_dir(
+            let imported = tokio::task::spawn_blocking(move || -> Result<_, library::LibraryError> {
+                let entry = library::import::import_archive_or_dir(
                     &import_mods_dir,
                     &import_src,
                     Some(meta),
                     folder_hint.as_deref(),
-                )
+                )?;
+                // Downloaded mods start disabled so the user explicitly enables them.
+                if entry.enabled {
+                    Ok(library::toggle(&import_mods_dir, &entry.id, false).unwrap_or(entry))
+                } else {
+                    Ok(entry)
+                }
             })
             .await;
             let _ = tokio::fs::remove_file(&archive_path).await;
@@ -1321,6 +1330,59 @@ pub async fn load_first(
 #[tauri::command]
 pub fn set_overlap_ok(state: State<'_, AppState>, key: String, ok: bool) -> Result<(), String> {
     overlaps::set_ok(&state.app_data_dir, &key, ok)
+}
+
+#[tauri::command]
+pub async fn get_mod_keybinds(
+    state: State<'_, AppState>,
+    mod_id: String,
+) -> Result<Vec<ModKeybind>, String> {
+    let Ok(mods_dir) = resolve_mods_dir(&state) else {
+        return Ok(Vec::new());
+    };
+    let index = Arc::clone(&state.keybinds);
+    tokio::task::spawn_blocking(move || {
+        let entries = library::scan(&mods_dir).map_err(|e| e.to_string())?;
+        let normalized_id = mod_id.replace('\\', "/");
+        let target = entries
+            .iter()
+            .find(|e| e.id == normalized_id)
+            .ok_or_else(|| format!("Mod not found: {mod_id}"))?;
+        let mut index = index
+            .lock()
+            .map_err(|_| "keybinds lock poisoned".to_string())?;
+        index
+            .keybinds_for_mod(&target.path)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("get_mod_keybinds task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn set_mod_keybind(
+    state: State<'_, AppState>,
+    mod_id: String,
+    file: String,
+    section: String,
+    field: String,
+    value: String,
+) -> Result<(), String> {
+    let mods_dir = resolve_mods_dir(&state)?;
+    tokio::task::spawn_blocking(move || {
+        let entries = library::scan(&mods_dir).map_err(|e| e.to_string())?;
+        let normalized_id = mod_id.replace('\\', "/");
+        let target = entries
+            .iter()
+            .find(|e| e.id == normalized_id)
+            .ok_or_else(|| format!("Mod not found: {mod_id}"))?;
+        if target.meta_corrupt {
+            return Err("Changes are blocked for mods with corrupt .zmm.json metadata.".to_string());
+        }
+        keybinds::set_ini_keybind(&target.path, &file, &section, &field, &value)
+    })
+    .await
+    .map_err(|e| format!("set_mod_keybind task failed: {e}"))?
 }
 
 #[tauri::command]
