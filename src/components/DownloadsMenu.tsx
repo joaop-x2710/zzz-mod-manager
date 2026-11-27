@@ -7,6 +7,16 @@ import {
   getDownloadFailureMessage,
   isDownloadActive,
 } from "../utils/format";
+import { cn } from "../lib/utils";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverHeader,
+  PopoverTopbarAnchor,
+  PopoverTrigger,
+} from "./ui/popover";
 
 interface DownloadsMenuProps {
   jobs: DownloadProgress[];
@@ -18,25 +28,28 @@ interface DownloadsMenuProps {
   onGoBrowse: () => void;
 }
 
-const PANEL_ID = "downloads-panel";
+type Tone = "neutral" | "update" | "ok" | "danger";
 
-function statusLabel(status: DownloadStatus): { text: string; tone: string } {
-  if (status === "Queued") return { text: t("queue.statusQueued"), tone: "badge-muted" };
-  if (status === "Probing") return { text: t("queue.statusProbing"), tone: "badge-muted" };
+function statusLabel(status: DownloadStatus): { text: string; tone: Tone } {
+  if (status === "Queued") return { text: t("queue.statusQueued"), tone: "neutral" };
+  if (status === "Probing") return { text: t("queue.statusProbing"), tone: "neutral" };
   if (status === "Downloading")
-    return { text: t("queue.statusDownloading"), tone: "badge-info" };
+    return { text: t("queue.statusDownloading"), tone: "update" };
   if (status === "Verifying")
-    return { text: t("queue.statusVerifying"), tone: "badge-info" };
-  if (status === "Completed") return { text: t("queue.statusCompleted"), tone: "badge-ok" };
+    return { text: t("queue.statusVerifying"), tone: "update" };
+  if (status === "Completed") return { text: t("queue.statusCompleted"), tone: "ok" };
   if (status === "Cancelled")
-    return { text: t("queue.statusCancelled"), tone: "badge-muted" };
-  return { text: t("queue.statusFailed"), tone: "badge-danger" };
+    return { text: t("queue.statusCancelled"), tone: "neutral" };
+  return { text: t("queue.statusFailed"), tone: "danger" };
 }
 
 function splitName(name: string): [string, string] {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
 }
+
+const sectionHead =
+  "flex items-center gap-(--space-3) px-4 pt-2 pb-1 font-sans text-(length:--text-xs) font-medium tracking-normal text-(color:--subtle-foreground)";
 
 export function DownloadsMenu({
   jobs,
@@ -47,8 +60,11 @@ export function DownloadsMenu({
   onClearFinished,
   onGoBrowse,
 }: DownloadsMenuProps) {
+  const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | undefined>(undefined);
+  const disarmRef = useRef<() => void>(undefined);
+  const pingOpenRef = useRef(false);
   const announcedErrorsRef = useRef<Set<number>>(new Set());
   const [announce, setAnnounce] = useState("");
 
@@ -65,40 +81,43 @@ export function DownloadsMenu({
   const aggTotal = active.reduce((s, j) => s + j.total, 0);
   const aggP = aggTotal > 0 ? active.reduce((s, j) => s + j.bytes, 0) / aggTotal : 0;
 
+  // A manual close cancels the auto-close, so a panel reopened by hand stays open.
+  const changeOpen = (next: boolean) => {
+    pingOpenRef.current = false;
+    setOpen(next);
+    if (!next) disarmRef.current?.();
+  };
+
   // Auto open on a new job; close after 5s unless the panel is hovered or focused.
   useEffect(() => {
-    const panel = panelRef.current;
-    if (ping === 0 || !panel) return;
+    if (ping === 0) return;
     const name = jobs[0]?.file_name;
     if (name) setAnnounce(t("downloads.announceStart", { name }));
-    if (!panel.matches(":popover-open")) panel.showPopover();
+    if (!open) pingOpenRef.current = true;
+    setOpen(true);
+    let watched: HTMLDivElement | null = null;
     const armClose = () => {
       window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
-        if (!panel.matches(":popover-open")) return;
+        const panel = panelRef.current;
+        if (!panel) return;
         if (panel.matches(":hover, :focus-within")) {
+          watched = panel;
           panel.addEventListener("mouseleave", armClose, { once: true });
           panel.addEventListener("focusout", armClose, { once: true });
           return;
         }
-        panel.hidePopover();
+        setOpen(false);
       }, 5000);
     };
     const disarm = () => {
       window.clearTimeout(timerRef.current);
-      panel.removeEventListener("mouseleave", armClose);
-      panel.removeEventListener("focusout", armClose);
+      watched?.removeEventListener("mouseleave", armClose);
+      watched?.removeEventListener("focusout", armClose);
     };
-    // A manual close cancels the auto-close, so a panel reopened by hand stays open.
-    const onToggle = (e: Event) => {
-      if ((e as ToggleEvent).newState === "closed") disarm();
-    };
-    panel.addEventListener("toggle", onToggle);
+    disarmRef.current = disarm;
     armClose();
-    return () => {
-      disarm();
-      panel.removeEventListener("toggle", onToggle);
-    };
+    return disarm;
     // Only a new ping should reopen the panel, not every progress tick.
   }, [ping]);
 
@@ -134,11 +153,17 @@ export function DownloadsMenu({
     return (
       <li
         key={job.id}
-        className={`dl-row${error ? " is-error" : ""}${cancelled ? " is-cancelled" : ""}`}
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 pt-2 pr-3 pb-2.5 pl-4 [&+&]:border-t [&+&]:border-border"
       >
-        <div className="dl-name" title={job.file_name}>
-          <span className="dl-base">{base}</span>
-          <span className="dl-ext">{ext}</span>
+        <div
+          className={cn(
+            "flex min-w-0 text-(length:--text-sm) font-medium",
+            error || cancelled ? "text-muted-foreground" : "text-foreground",
+          )}
+          title={job.file_name}
+        >
+          <span className="min-w-0 truncate">{base}</span>
+          <span className="flex-none">{ext}</span>
         </div>
         {isActive ? (
           <button
@@ -160,7 +185,7 @@ export function DownloadsMenu({
           </button>
         )}
         <div
-          className={`progress${done ? " is-done" : ""}${error ? " is-error" : ""}${indeterminate ? " is-indeterminate" : ""}`}
+          className="relative col-span-full h-[4px] overflow-hidden rounded-full bg-[oklch(1_0_0/0.08)]"
           style={{ "--p": pct / 100 } as CSSProperties}
           role="progressbar"
           aria-label={job.file_name}
@@ -168,10 +193,29 @@ export function DownloadsMenu({
           aria-valuemax={100}
           aria-valuenow={indeterminate ? undefined : pct}
         >
-          <span className="progress-fill" />
+          <span
+            className={cn(
+              "absolute inset-0 block origin-left rounded-[inherit] [transition:transform_300ms_var(--ease)]",
+              cancelled
+                ? "bg-[oklch(1_0_0/0.25)]"
+                : error
+                  ? "bg-destructive"
+                  : done
+                    ? "bg-success"
+                    : "bg-info",
+              indeterminate
+                ? "w-[35%] animate-[indeterminate_1.3s_var(--ease)_infinite]"
+                : "[transform:scaleX(var(--p,0))]",
+            )}
+          />
         </div>
-        <p className="dl-meta">
-          <span className={`badge ${badge.tone}`}>{badge.text}</span>
+        <p
+          className={cn(
+            "col-span-full flex flex-wrap items-center gap-(--space-2) text-(length:--text-xs)",
+            error ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          <Badge variant={badge.tone}>{badge.text}</Badge>
           {error ? (
             <span>{error}</span>
           ) : (
@@ -187,77 +231,114 @@ export function DownloadsMenu({
   };
 
   return (
-    <>
-      <button
-        type="button"
-        className={`btn dl-btn${erroredIds.length > 0 ? " has-error" : ""}`}
-        popoverTarget={PANEL_ID}
-        aria-label={
-          active.length > 0
-            ? t("downloads.buttonActive", { count: active.length })
-            : t("downloads.button")
-        }
-      >
-        {active.length > 0 && (
-          <svg
-            className={`dl-ring${aggIndeterminate ? " is-indeterminate" : ""}`}
-            viewBox="0 0 20 20"
-            style={{ "--p": aggP } as CSSProperties}
-            aria-hidden="true"
-          >
-            <circle className="track" cx="10" cy="10" r="7.5" pathLength={100} />
-            <circle className="bar" cx="10" cy="10" r="7.5" pathLength={100} />
-          </svg>
-        )}
-        {t("downloads.button")}
-        {active.length > 0 && <span className="dl-count tabular">{active.length}</span>}
-      </button>
+    <Popover open={open} onOpenChange={changeOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          className={cn(
+            erroredIds.length > 0 &&
+              "border-[oklch(0.68_0.19_25/0.55)] hover:border-[oklch(0.68_0.19_25/0.55)]",
+          )}
+          aria-label={
+            active.length > 0
+              ? t("downloads.buttonActive", { count: active.length })
+              : t("downloads.button")
+          }
+        >
+          {active.length > 0 && (
+            <svg
+              className={cn(
+                "size-[1.125rem] flex-none -rotate-90",
+                aggIndeterminate && "animate-[dl-ring-spin_1.1s_linear_infinite]",
+              )}
+              viewBox="0 0 20 20"
+              style={{ "--p": aggP } as CSSProperties}
+              aria-hidden="true"
+            >
+              <circle
+                className="fill-none stroke-[oklch(1_0_0/0.12)] stroke-[2.5]"
+                cx="10"
+                cy="10"
+                r="7.5"
+                pathLength={100}
+              />
+              <circle
+                className={cn(
+                  "fill-none stroke-info stroke-[2.5] [stroke-dasharray:100] [stroke-linecap:round] [transition:stroke-dashoffset_400ms_var(--ease)]",
+                  aggIndeterminate
+                    ? "[stroke-dashoffset:68]"
+                    : "[stroke-dashoffset:calc(100_-_var(--p,0)_*_100)]",
+                )}
+                cx="10"
+                cy="10"
+                r="7.5"
+                pathLength={100}
+              />
+            </svg>
+          )}
+          {t("downloads.button")}
+          {active.length > 0 && (
+            <span className="font-mono text-(length:--text-xs) font-medium text-info tabular">
+              {active.length}
+            </span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverTopbarAnchor />
 
-      <span className="visually-hidden" aria-live="polite">
+      <span className="sr-only" aria-live="polite">
         {announce}
       </span>
 
-      <div ref={panelRef} id={PANEL_ID} className="pop" popover="auto" aria-label={t("queue.title")}>
-        <div className="pop-head">
-          <h2>{t("queue.title")}</h2>
+      <PopoverContent
+        ref={panelRef}
+        open={open}
+        aria-label={t("queue.title")}
+        onOpenAutoFocus={(e) => {
+          // A ping open must not pull focus away from what the user is doing
+          if (pingOpenRef.current) e.preventDefault();
+          pingOpenRef.current = false;
+        }}
+      >
+        <PopoverHeader title={t("queue.title")}>
           {finished.length > 0 && (
             <button type="button" className="mini-btn" onClick={onClearFinished}>
               {t("queue.clearFinished")}
             </button>
           )}
-        </div>
+        </PopoverHeader>
 
         {jobs.length === 0 ? (
-          <div className="dl-empty">
+          <div className="grid justify-items-start gap-(--space-3) p-(--space-4) text-(length:--text-sm) text-muted-foreground">
             <p>{t("queue.empty")}</p>
-            <button
-              type="button"
-              className="btn btn-sm"
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => {
-                panelRef.current?.hidePopover();
+                changeOpen(false);
                 onGoBrowse();
               }}
             >
               {t("downloads.goBrowse")}
-            </button>
+            </Button>
           </div>
         ) : (
           <>
             {active.length > 0 && (
-              <section className="dl-section">
-                <h3 className="col-head">{t("downloads.sectionActive")}</h3>
+              <section className="[&+&]:border-t [&+&]:border-border">
+                <h3 className={sectionHead}>{t("downloads.sectionActive")}</h3>
                 <ul>{active.map(renderRow)}</ul>
               </section>
             )}
             {finished.length > 0 && (
-              <section className="dl-section">
-                <h3 className="col-head">{t("downloads.sectionFinished")}</h3>
+              <section className="[&+&]:border-t [&+&]:border-border">
+                <h3 className={sectionHead}>{t("downloads.sectionFinished")}</h3>
                 <ul>{finished.map(renderRow)}</ul>
               </section>
             )}
           </>
         )}
-      </div>
-    </>
+      </PopoverContent>
+    </Popover>
   );
 }

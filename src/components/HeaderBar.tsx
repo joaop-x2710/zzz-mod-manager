@@ -1,10 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { t } from "../i18n";
 import { KNOWN_RATINGS, type ContentMode } from "../contentMode";
 import type { DownloadProgress } from "../types/ipc";
 import { DownloadsMenu } from "./DownloadsMenu";
 import { TabIndicator } from "./ui/TabIndicator";
+import { Button } from "./ui/button";
+import { Popover, PopoverContent, PopoverHeader, PopoverTopbarAnchor, PopoverTrigger } from "./ui/popover";
 
 export type AppTab = "library" | "browse" | "settings";
 
@@ -57,6 +59,7 @@ export function HeaderBar({
   onGoBrowse,
 }: HeaderBarProps) {
   const headerRef = useRef<HTMLElement>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
 
   // Popovers sit under the topbar even when it wraps to two lines.
   useEffect(() => {
@@ -72,18 +75,26 @@ export function HeaderBar({
     return () => ro.disconnect();
   }, []);
 
+  // The downloads panel auto opens at the same spot, so it replaces this one like a native auto popover did.
+  useEffect(() => {
+    if (downloadPing) setFilterOpen(false);
+  }, [downloadPing]);
+
   const updatesLabel = checkingUpdates ? t("action.checkingUpdates") : t("action.checkUpdates");
 
   return (
-    <header ref={headerRef} className="topbar">
-      <nav className="tabs" aria-label={t("nav.label")}>
+    <header
+      ref={headerRef}
+      className="@container flex min-h-(--topbar-h) flex-wrap items-stretch gap-x-(--space-4) border-b border-border bg-background px-(--space-4)"
+    >
+      <nav className="flex h-(--topbar-h) gap-1" aria-label={t("nav.label")}>
         {TABS.map((tab) => {
           const label = t(`nav.${tab}`);
           return (
             <button
               key={tab}
               type="button"
-              className="tab-btn"
+              className="relative inline-flex items-center gap-(--space-2) px-3.5 text-(length:--text-md) font-medium text-muted-foreground [transition:color_var(--dur)_var(--ease)] hover:text-foreground focus-visible:-outline-offset-2 aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
               aria-current={activeTab === tab ? "page" : undefined}
               onClick={() => onSelectTab(tab)}
             >
@@ -104,49 +115,107 @@ export function HeaderBar({
         })}
       </nav>
 
-      <div className="actions">
-        <button
-          type="button"
-          className="btn"
+      <div className="ms-auto flex min-h-(--topbar-h) flex-wrap items-center gap-(--space-2) py-(--space-2)">
+        <Button
+          variant="outline"
           onClick={onCheckUpdates}
           disabled={checkingUpdates || !modsDirExists}
           aria-label={updatesLabel}
         >
-          <span className="label-full">{updatesLabel}</span>
-          <span className="label-short">{t("action.checkUpdatesShort")}</span>
-        </button>
-        <button
-          type="button"
-          className="btn"
+          <span className="@max-[62rem]:hidden">{updatesLabel}</span>
+          <span className="hidden @max-[62rem]:inline">{t("action.checkUpdatesShort")}</span>
+        </Button>
+        <Button
+          variant="outline"
           onClick={onOpenModsFolder}
           disabled={!modsDirExists}
           aria-label={t("action.modsFolder")}
         >
-          <span className="label-full">{t("action.modsFolder")}</span>
-          <span className="label-short">{t("action.modsFolderShort")}</span>
-        </button>
-        <button
-          type="button"
-          className="btn btn-accent"
-          onClick={onImportArchives}
-          disabled={!modsDirExists}
-        >
+          <span className="@max-[62rem]:hidden">{t("action.modsFolder")}</span>
+          <span className="hidden @max-[62rem]:inline">{t("action.modsFolderShort")}</span>
+        </Button>
+        <Button onClick={onImportArchives} disabled={!modsDirExists}>
           {t("action.import")}
-        </button>
+        </Button>
 
-        <button type="button" className="btn cf-btn" popoverTarget="content-filter-panel">
-          <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-            <path
-              d="M1.5 10S5 4 10 4s8.5 6 8.5 6S15 16 10 16 1.5 10 1.5 10Z"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-            />
-            <circle cx="10" cy="10" r="2.5" fill="currentColor" />
-          </svg>
-          {t("content.filter")}
-          {contentMode !== "show" && <span className="cf-dot" aria-hidden="true" />}
-        </button>
+        <Popover open={filterOpen} onOpenChange={setFilterOpen}>
+          <PopoverTrigger asChild>
+            <Button variant="outline">
+              <svg className="size-4 flex-none" viewBox="0 0 20 20" aria-hidden="true">
+                <path
+                  d="M1.5 10S5 4 10 4s8.5 6 8.5 6S15 16 10 16 1.5 10 1.5 10Z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                />
+                <circle cx="10" cy="10" r="2.5" fill="currentColor" />
+              </svg>
+              {t("content.filter")}
+              {contentMode !== "show" && (
+                <span className="size-[0.4375rem] rounded-full bg-primary" aria-hidden="true" />
+              )}
+            </Button>
+          </PopoverTrigger>
+          <PopoverTopbarAnchor />
+          <PopoverContent open={filterOpen} aria-label={t("content.filter")}>
+            <PopoverHeader title={t("content.filter")} />
+            <div className="grid gap-(--space-3) p-(--space-4)">
+              <fieldset>
+                <legend className="sr-only">{t("content.filter")}</legend>
+                <div className="relative grid grid-cols-3 rounded-md border border-border bg-background p-[3px]">
+                  {MODES.map((mode) => (
+                    <label
+                      key={mode}
+                      className="relative z-1 grid min-h-(--control-sm) cursor-pointer place-items-center rounded-sm text-(length:--text-sm) font-medium text-muted-foreground [transition:color_var(--dur)_var(--ease)] hover:text-foreground has-checked:font-semibold has-checked:text-foreground has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-(--ring)"
+                    >
+                      <input
+                        type="radio"
+                        name="content-mode"
+                        value={mode}
+                        checked={contentMode === mode}
+                        onChange={() => onChangeContentMode(mode)}
+                        className="pointer-events-none absolute inset-0 m-0 opacity-0"
+                      />
+                      {contentMode === mode && (
+                        <motion.span
+                          layoutId="cf-seg-ind"
+                          className="absolute inset-0 -z-1 rounded-sm border border-(color:--border-strong) bg-muted"
+                          aria-hidden="true"
+                          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                        />
+                      )}
+                      {t(`content.mode.${mode}`)}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset className="grid">
+                <legend className="mb-(--space-1) text-(length:--text-sm) font-semibold text-foreground">
+                  {t("content.categories")}
+                </legend>
+                {[...Object.entries(KNOWN_RATINGS), ...Object.entries(ratingLabels).filter(([code]) => !(code in KNOWN_RATINGS))].map(
+                  ([code, label]) => (
+                    <label
+                      key={code}
+                      className="flex min-h-(--row-sm) cursor-pointer items-center gap-(--space-3) text-(length:--text-sm) has-disabled:cursor-not-allowed has-disabled:opacity-45"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!ratingOff.has(code)}
+                        disabled={contentMode === "show"}
+                        onChange={(e) => onToggleRating(code, e.target.checked)}
+                        className="m-0 size-4 cursor-pointer accent-primary disabled:cursor-not-allowed"
+                      />
+                      {label}
+                    </label>
+                  ),
+                )}
+              </fieldset>
+              <p className="text-(length:--text-xs) text-(color:--subtle-foreground)">{t("content.uncheckedShown")}</p>
+              <p className="text-(length:--text-xs) text-(color:--subtle-foreground)">{t("content.alwaysShown")}</p>
+            </div>
+          </PopoverContent>
+        </Popover>
 
         <DownloadsMenu
           jobs={jobs}
@@ -157,57 +226,6 @@ export function HeaderBar({
           onClearFinished={onClearFinished}
           onGoBrowse={onGoBrowse}
         />
-      </div>
-
-      <div id="content-filter-panel" className="pop" popover="auto" aria-label={t("content.filter")}>
-        <div className="pop-head">
-          <h2>{t("content.filter")}</h2>
-        </div>
-        <div className="cf-body">
-          <fieldset>
-            <legend className="visually-hidden">{t("content.filter")}</legend>
-            <div className="segmented">
-              {MODES.map((mode) => (
-                <label key={mode}>
-                  <input
-                    type="radio"
-                    name="content-mode"
-                    value={mode}
-                    checked={contentMode === mode}
-                    onChange={() => onChangeContentMode(mode)}
-                  />
-                  {contentMode === mode && (
-                    <motion.span
-                      layoutId="cf-seg-ind"
-                      className="seg-thumb"
-                      aria-hidden="true"
-                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                    />
-                  )}
-                  {t(`content.mode.${mode}`)}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset className="cf-ratings">
-            <legend>{t("content.categories")}</legend>
-            {[...Object.entries(KNOWN_RATINGS), ...Object.entries(ratingLabels).filter(([code]) => !(code in KNOWN_RATINGS))].map(
-              ([code, label]) => (
-                <label key={code} className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={!ratingOff.has(code)}
-                    disabled={contentMode === "show"}
-                    onChange={(e) => onToggleRating(code, e.target.checked)}
-                  />
-                  {label}
-                </label>
-              ),
-            )}
-          </fieldset>
-          <p className="cf-note">{t("content.uncheckedShown")}</p>
-          <p className="cf-note">{t("content.alwaysShown")}</p>
-        </div>
       </div>
     </header>
   );
