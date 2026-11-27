@@ -325,6 +325,16 @@ export function App() {
     return set;
   }, [mods]);
 
+  const updateGbIds = useMemo(() => {
+    const set = new Set<number>();
+    for (const m of mods) {
+      if (m.has_update && m.meta?.gb_id != null) {
+        set.add(m.meta.gb_id);
+      }
+    }
+    return set;
+  }, [mods]);
+
   const knownCharacterCategories = useMemo(() => {
     const map = new Map<string, number>();
     for (const cat of categories) {
@@ -812,6 +822,7 @@ export function App() {
           <BrowseView
             categories={categories}
             installedGbIds={installedGbIds}
+            updateGbIds={updateGbIds}
             contentMode={contentMode}
             ratingOff={ratingOff}
             onLearnRatingLabels={learnRatingLabels}

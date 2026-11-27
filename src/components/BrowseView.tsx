@@ -13,9 +13,14 @@ import {
 } from "../api/tauri";
 import { formatError, sanitizeHtmlToText } from "../utils/format";
 import type { ContentMode } from "../contentMode";
+import { cn } from "../lib/utils";
 import { Thumb } from "./Thumb";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Select } from "./ui/select";
 import { TabIndicator } from "./ui/TabIndicator";
 import {
+  browseTile,
   BrowseGridSkeleton,
   BrowseTrendingSkeleton,
   loadBrowseHomeShape,
@@ -27,6 +32,7 @@ import {
 interface BrowseViewProps {
   categories: Category[];
   installedGbIds: Set<number>;
+  updateGbIds: Set<number>;
   contentMode: ContentMode;
   ratingOff: Set<string>;
   onLearnRatingLabels: (labels: Record<string, string>) => void;
@@ -40,6 +46,9 @@ const CHARACTER_SKINS = 30305;
 const MAX_LOAD_MORE = 3;
 
 type View = "home" | "all" | number;
+// One pill per card: Update wins over Installed.
+type Status = "update" | "installed" | null;
+type StatusOf = (id: number) => Status;
 
 // Shared by cards, heroes and the rail: what each tile needs to render.
 interface Tile {
@@ -165,9 +174,31 @@ function useDownloads() {
 const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 const num = (n: number) => n.toLocaleString("en-US");
 
+const catBtn =
+  "flex min-h-(--row-sm) w-full items-center gap-2.5 rounded-md px-2 text-start text-(length:--text-md) text-muted-foreground [transition:background-color_var(--dur)_var(--ease),color_var(--dur)_var(--ease)] hover:bg-accent hover:text-foreground focus-visible:-outline-offset-2 aria-pressed:bg-(--accent-strong) aria-pressed:font-medium aria-pressed:text-foreground";
+const catTab =
+  "relative min-h-(--colhead-h) px-3.5 font-sans text-(length:--text-md) font-medium whitespace-nowrap text-muted-foreground [transition:color_var(--dur)_var(--ease)] hover:text-foreground focus-visible:-outline-offset-2 aria-[current=page]:font-semibold aria-[current=page]:text-foreground";
+const headingClass = "text-(length:--text-xl) font-semibold text-foreground";
+const linkBtn =
+  "inline-flex min-h-(--control-sm) items-center px-(--space-2) text-(length:--text-sm) font-medium text-muted-foreground underline-offset-[0.2em] [transition:color_var(--dur)_var(--ease)] hover:text-foreground hover:underline active:scale-97";
+const homeHead = "flex items-baseline gap-(--space-3)";
+const gridClass = "grid grid-cols-[repeat(auto-fill,minmax(clamp(14rem,16vw,18rem),1fr))] gap-(--space-4)";
+const emptyState = "flex flex-1 flex-col items-center justify-center gap-(--space-3) p-(--space-6) text-center";
+const emptyCopy = "max-w-[28rem] text-(length:--text-sm) text-muted-foreground";
+// The title button covers the whole tile through ::after; Review and the pill sit above it.
+const openBtn =
+  "flex min-h-[2.3em] w-full items-start text-start after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-solid focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring";
+const titleText =
+  "min-w-0 font-sans text-(length:--text-md) leading-[1.3] font-semibold tracking-[-0.005em] text-foreground [transition:color_var(--dur)_var(--ease)]";
+// Sensitive tiles keep a fixed blur; the rest zoom their thumb on hover.
+const thumbFx = (blurred: boolean) =>
+  blurred
+    ? "[&_.thumb-img]:scale-110 [&_.thumb-img]:blur-[14px] [&_.thumb-img]:brightness-70"
+    : "motion-safe:[&:hover_.thumb-img]:scale-[1.03]";
+
 const remPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
-// Cards to fill the scroll viewport plus one row, from the same metrics as .browse .grid.
+// Cards to fill the scroll viewport plus one row, from the same metrics as gridClass.
 function batchSize(el: HTMLElement | null): number {
   if (!el) return 12;
   const rem = remPx();
@@ -297,6 +328,7 @@ function useFeed(
 export function BrowseView({
   categories,
   installedGbIds,
+  updateGbIds,
   contentMode,
   ratingOff,
   onLearnRatingLabels,
@@ -376,9 +408,15 @@ export function BrowseView({
   const charName = charId !== null ? charList?.find((c) => c.id === charId)?.name : undefined;
   const title = charName ?? rootName;
   const categoryId = charId ?? (typeof view === "number" ? view : null);
+  const statusOf: StatusOf = (id) => (updateGbIds.has(id) ? "update" : installedGbIds.has(id) ? "installed" : null);
 
   return (
-    <div className={`browse${isSkinRoot ? "" : " no-chars"}`}>
+    <div
+      className={cn(
+        "grid h-full min-h-0 flex-1 *:min-h-0 *:min-w-0",
+        isSkinRoot ? "grid-cols-[clamp(13rem,15vw,17rem)_minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)]",
+      )}
+    >
       {isSkinRoot && (
         <CharList
           key={view}
@@ -395,9 +433,17 @@ export function BrowseView({
         />
       )}
 
-      <div className="browse-main">
-        <nav className="catbar" aria-label={t("browse.categoriesHeader")}>
-          <button type="button" aria-current={view === "home" ? "page" : undefined} onClick={() => openView("home")}>
+      <div className="flex min-w-0 flex-col">
+        <nav
+          className="flex gap-1 overflow-x-auto border-b border-border bg-background px-(--space-4)"
+          aria-label={t("browse.categoriesHeader")}
+        >
+          <button
+            type="button"
+            className={catTab}
+            aria-current={view === "home" ? "page" : undefined}
+            onClick={() => openView("home")}
+          >
             <span className="tab-label" data-text={t("browse.home")}>
               {t("browse.home")}
             </span>
@@ -407,6 +453,7 @@ export function BrowseView({
             <button
               key={r.id}
               type="button"
+              className={catTab}
               aria-current={view === r.id ? "page" : undefined}
               onClick={() => openView(r.id)}
             >
@@ -418,13 +465,13 @@ export function BrowseView({
           ))}
         </nav>
 
-        <div className="browse-scroll" ref={scrollRef}>
+        <div className="min-h-0 flex-1 overflow-auto scroll-smooth" ref={scrollRef}>
           {view === "home" ? (
             <Home
               scrollRef={scrollRef}
               filter={filter}
               downloads={downloads}
-              installedGbIds={installedGbIds}
+              statusOf={statusOf}
               onOpen={onOpenProfile}
               onBrowseAll={() => openView("all", "MostLiked")}
             />
@@ -438,7 +485,7 @@ export function BrowseView({
               searchDraft={searchDraft}
               filter={filter}
               downloads={downloads}
-              installedGbIds={installedGbIds}
+              statusOf={statusOf}
               onOpen={onOpenProfile}
               onSort={setSort}
               onSearchDraft={setSearchDraft}
@@ -470,8 +517,8 @@ function CharList({
   const term = query.trim();
 
   return (
-    <aside aria-label={t("browse.charFilterLabel")}>
-      <div className="find-char">
+    <aside className="overflow-auto border-e border-border bg-background" aria-label={t("browse.charFilterLabel")}>
+      <div className="sticky top-0 z-1 border-b border-border bg-background p-(--space-3)">
         <input
           className="field"
           type="search"
@@ -485,15 +532,15 @@ function CharList({
           autoComplete="off"
         />
       </div>
-      <ul className="cat-list">
+      <ul className="min-h-0 flex-1 overflow-y-auto p-(--space-2)">
         <li>
-          <button type="button" className="cat-btn" aria-pressed={selectedId === null} onClick={() => onSelect(null)}>
+          <button type="button" className={catBtn} aria-pressed={selectedId === null} onClick={() => onSelect(null)}>
             <span className="char-name">{t("browse.allChars")}</span>
           </button>
         </li>
         {matches.map((c) => (
           <li key={c.id}>
-            <button type="button" className="cat-btn" aria-pressed={selectedId === c.id} onClick={() => onSelect(c.id)}>
+            <button type="button" className={catBtn} aria-pressed={selectedId === c.id} onClick={() => onSelect(c.id)}>
               {c.icon_url ? <CharIcon src={c.icon_url} /> : <span className="cat-icon" aria-hidden="true" />}
               <span className="char-name">{c.name}</span>
               {c.item_count !== null && <span className="char-count">{num(c.item_count)}</span>}
@@ -502,11 +549,11 @@ function CharList({
         ))}
       </ul>
       {chars && term && matches.length === 0 && (
-        <div className="find-empty">
+        <div className="grid gap-(--space-3) p-(--space-4) text-(length:--text-sm) text-muted-foreground">
           <p>{t("browse.charFilterEmpty", { term })}</p>
-          <button type="button" className="btn" onClick={() => onSearchMods(term)}>
+          <Button variant="outline" className="text-start whitespace-normal" onClick={() => onSearchMods(term)}>
             {t("browse.charFilterSearchMods", { term })}
-          </button>
+          </Button>
         </div>
       )}
     </aside>
@@ -535,27 +582,54 @@ interface TileProps {
   tile: Tile;
   blurred: boolean;
   dl: number | null | undefined;
+  status: Status;
   onReveal: (id: number) => void;
   onOpen: (id: number) => void;
 }
 
-function ReviewButton({ id, name, onReveal }: { id: number; name: string; onReveal: (id: number) => void }) {
+function ReviewButton({
+  id,
+  name,
+  className,
+  onReveal,
+}: {
+  id: number;
+  name: string;
+  className?: string;
+  onReveal: (id: number) => void;
+}) {
   return (
-    <button
-      type="button"
-      className="btn review-btn"
+    <Button
+      variant="outline"
+      className={cn(
+        "absolute inset-0 z-2 m-auto h-(--control-md) w-max border-(color:--border-strong) bg-[oklch(0.145_0.004_115/0.94)]",
+        className,
+      )}
       aria-label={t("content.reviewLabel", { name })}
       onClick={() => onReveal(id)}
     >
       {t("content.review")}
-    </button>
+    </Button>
+  );
+}
+
+// Top-left over the thumb; clicks pass through to the tile.
+function StatusPill({ status, className }: { status: Status; className?: string }) {
+  if (!status) return null;
+  return (
+    <Badge
+      variant={status === "update" ? "update" : "ok"}
+      className={cn("pointer-events-none absolute start-2.5 top-2.5 z-1 m-0 bg-[oklch(0.145_0.004_115/0.9)]", className)}
+    >
+      {status === "update" ? t("library.badgeUpdate") : t("browse.installed")}
+    </Badge>
   );
 }
 
 function Likes({ count }: { count: number }) {
   return (
-    <span className="likes tabular" aria-label={t("browse.likes", { count: num(count) })}>
-      <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+    <span className="inline-flex items-center gap-1 tabular-nums" aria-label={t("browse.likes", { count: num(count) })}>
+      <svg className="size-3.5 flex-none text-(color:--subtle-foreground)" viewBox="0 0 20 20" aria-hidden="true">
         <path d="M10 17 3 10.2A4 4 0 0 1 10 5a4 4 0 0 1 7 5.2Z" fill="currentColor" />
       </svg>
       {num(count)}
@@ -573,9 +647,9 @@ function DownloadCount({ dl }: { dl: number | null | undefined }) {
   );
 }
 
-function ByLine({ tile, dl }: { tile: Tile; dl: number | null | undefined }) {
+function ByLine({ tile, dl, className }: { tile: Tile; dl: number | null | undefined; className?: string }) {
   return (
-    <p className="by-line">
+    <p className={cn("flex flex-wrap items-center gap-(--space-3) text-(length:--text-xs) text-muted-foreground", className)}>
       <span>{t("browse.bySubmitter", { name: tile.submitter || "-" })}</span>
       <DownloadCount dl={dl} />
       <Likes count={tile.likes} />
@@ -585,26 +659,28 @@ function ByLine({ tile, dl }: { tile: Tile; dl: number | null | undefined }) {
 
 const ModCard = memo(function ModCard({
   mod,
-  installed,
+  status,
   blurred,
   dl,
   onReveal,
   onOpen,
-}: Omit<TileProps, "tile"> & { mod: ModSummary; installed: boolean }) {
+}: Omit<TileProps, "tile"> & { mod: ModSummary }) {
   return (
-    <article className={`card${blurred ? " is-blurred" : ""}`}>
-      <div className="thumb-wrap">
+    <article className={cn(browseTile.card, thumbFx(blurred))}>
+      <div className={browseTile.thumbWrap}>
         <Thumb src={mod.thumb_url} alt={mod.name} />
         {blurred && <ReviewButton id={mod.id} name={mod.name} onReveal={onReveal} />}
       </div>
-      {installed && <span className="badge badge-ok card-badge">{t("browse.installed")}</span>}
-      <h3>
-        <button type="button" className="card-open" onClick={() => onOpen(mod.id)}>
-          <span className="card-title">{mod.name}</span>
+      <StatusPill status={status} />
+      <h3 className="mx-2">
+        <button type="button" className={openBtn} onClick={() => onOpen(mod.id)}>
+          <span className={cn(titleText, "line-clamp-2")}>{mod.name}</span>
         </button>
       </h3>
-      <p className="card-sub">{t("browse.bySubmitter", { name: mod.submitter_name || "-" })}</p>
-      <p className="card-stats tabular">
+      <p className="mx-2 truncate text-(length:--text-xs) text-(color:--subtle-foreground)">
+        {t("browse.bySubmitter", { name: mod.submitter_name || "-" })}
+      </p>
+      <p className="mx-2 flex gap-3.5 text-(length:--text-xs) text-muted-foreground tabular-nums">
         <DownloadCount dl={dl} />
         <span>{t("browse.likes", { count: num(mod.like_count) })}</span>
       </p>
@@ -612,38 +688,63 @@ const ModCard = memo(function ModCard({
   );
 });
 
-const Hero = memo(function Hero({ tile, desc, blurred, dl, onReveal, onOpen }: TileProps & { desc: string | undefined }) {
+const Hero = memo(function Hero({
+  tile,
+  desc,
+  blurred,
+  dl,
+  status,
+  onReveal,
+  onOpen,
+}: TileProps & { desc: string | undefined }) {
   return (
-    <article className={`hero${blurred ? " is-blurred" : ""}`}>
+    <article className={cn(browseTile.hero, thumbFx(blurred))}>
       {/* Blurred heroes decode the small thumb: nobody sees the detail under the blur. */}
-      <Thumb src={blurred ? tile.thumb ?? tile.image : tile.image ?? tile.thumb} alt={tile.name} />
-      {blurred && <ReviewButton id={tile.id} name={tile.name} onReveal={onReveal} />}
-      <div className="hero-info">
+      <Thumb
+        src={blurred ? tile.thumb ?? tile.image : tile.image ?? tile.thumb}
+        alt={tile.name}
+        className="h-full [--thumb-ratio:auto]"
+      />
+      {blurred && (
+        <ReviewButton
+          id={tile.id}
+          name={tile.name}
+          className="m-[var(--space-4)_var(--space-4)_auto_auto]"
+          onReveal={onReveal}
+        />
+      )}
+      <StatusPill status={status} className="start-(--space-4) top-(--space-4)" />
+      <div className="z-1 grid gap-1 self-end bg-[linear-gradient(transparent,oklch(0.115_0.003_115/0.92)_72%)] px-(--space-4) pt-10 pb-(--space-3)">
         <h3>
-          <button type="button" className="card-open" onClick={() => onOpen(tile.id)}>
-            <span className="card-title">{tile.name}</span>
+          <button type="button" className={openBtn} onClick={() => onOpen(tile.id)}>
+            <span
+              className={cn(titleText, "line-clamp-2 text-(length:--text-lg) leading-[1.25] group-hover:text-primary")}
+            >
+              {tile.name}
+            </span>
           </button>
         </h3>
         <ByLine tile={tile} dl={dl} />
-        {desc && <p className="hero-desc">{desc}</p>}
+        {desc && <p className="line-clamp-2 text-(length:--text-xs) text-muted-foreground">{desc}</p>}
       </div>
     </article>
   );
 });
 
-const MiniCard = memo(function MiniCard({ tile, blurred, dl, onReveal, onOpen }: TileProps) {
+const MiniCard = memo(function MiniCard({ tile, blurred, dl, status, onReveal, onOpen }: TileProps) {
   return (
-    <article className={`mini-card${blurred ? " is-blurred" : ""}`}>
-      <div className="thumb-wrap">
+    <article className={cn(browseTile.miniCard, thumbFx(blurred))}>
+      <div className={browseTile.thumbWrap}>
         <Thumb src={tile.thumb ?? tile.image} alt={tile.name} />
         {blurred && <ReviewButton id={tile.id} name={tile.name} onReveal={onReveal} />}
       </div>
-      <h3>
-        <button type="button" className="card-open" onClick={() => onOpen(tile.id)}>
-          <span className="card-title">{tile.name}</span>
+      <StatusPill status={status} />
+      <h3 className="mx-1.5">
+        <button type="button" className={cn(openBtn, "min-h-auto")} onClick={() => onOpen(tile.id)}>
+          <span className={cn(titleText, "block truncate group-hover:text-primary")}>{tile.name}</span>
         </button>
       </h3>
-      <ByLine tile={tile} dl={dl} />
+      <ByLine tile={tile} dl={dl} className="mx-1.5" />
     </article>
   );
 });
@@ -652,14 +753,14 @@ function Home({
   scrollRef,
   filter,
   downloads,
-  installedGbIds,
+  statusOf,
   onOpen,
   onBrowseAll,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>;
   filter: Filter;
   downloads: Downloads;
-  installedGbIds: Set<number>;
+  statusOf: StatusOf;
   onOpen: (id: number) => void;
   onBrowseAll: () => void;
 }) {
@@ -789,11 +890,16 @@ function Home({
   }, [feed.loading, liked.length]);
 
   return (
-    <div className="home">
-      <section className="trend-panel" aria-labelledby="h-trending">
-        <div className="home-head">
-          <h2 id="h-trending">{t("browse.trending")}</h2>
-          <button type="button" className="link-btn" onClick={onBrowseAll}>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-(--space-6) px-(--space-5) pt-(--space-5) pb-12">
+      <section
+        className="@container grid grid-cols-[minmax(0,1fr)] gap-(--space-4) rounded-lg border border-border bg-card p-(--space-4) shadow-(--edge)"
+        aria-labelledby="h-trending"
+      >
+        <div className={homeHead}>
+          <h2 id="h-trending" className={headingClass}>
+            {t("browse.trending")}
+          </h2>
+          <button type="button" className={cn(linkBtn, "ms-auto")} onClick={onBrowseAll}>
             {t("browse.viewAll")}
           </button>
         </div>
@@ -803,7 +909,7 @@ function Home({
           <BrowseTrendingSkeleton shape={homeShape} />
         ) : (
           <>
-            <div className="heroes">
+            <div className={browseTile.heroes}>
               {heroes.map((h) => (
                 <Hero
                   key={h.id}
@@ -811,26 +917,29 @@ function Home({
                   desc={descs[h.id]}
                   blurred={isBlurred(filter, h.id, h.visibility)}
                   dl={downloads.get(h.id)}
+                  status={statusOf(h.id)}
                   onReveal={filter.reveal}
                   onOpen={onOpen}
                 />
               ))}
             </div>
-            {rail.length > 0 && <Rail tiles={rail} filter={filter} downloads={downloads} onOpen={onOpen} />}
+            {rail.length > 0 && <Rail tiles={rail} filter={filter} downloads={downloads} statusOf={statusOf} onOpen={onOpen} />}
           </>
         )}
       </section>
 
-      <section className="home-section" aria-labelledby="h-liked">
-        <div className="home-head">
-          <h2 id="h-liked">{t("browse.mostLiked")}</h2>
+      <section aria-labelledby="h-liked">
+        <div className={cn(homeHead, "mb-(--space-3)")}>
+          <h2 id="h-liked" className={headingClass}>
+            {t("browse.mostLiked")}
+          </h2>
         </div>
-        <div className="grid" aria-busy={feed.loading}>
+        <div className={gridClass} aria-busy={feed.loading}>
           {liked.map((m) => (
             <ModCard
               key={m.id}
               mod={m}
-              installed={installedGbIds.has(m.id)}
+              status={statusOf(m.id)}
               blurred={isBlurred(filter, m.id, m.visibility)}
               dl={downloads.get(m.id)}
               onReveal={filter.reveal}
@@ -842,11 +951,9 @@ function Home({
           )}
         </div>
         {feed.error && <LoadError onRetry={loadNext} />}
-        <div className="more-row">
+        <div className="flex justify-center pt-(--space-4)">
           {clicks < MAX_LOAD_MORE && !feed.done ? (
-            <button
-              type="button"
-              className="btn btn-accent"
+            <Button
               aria-disabled={feed.loading ? "true" : undefined}
               onClick={() => {
                 if (feed.loading) return;
@@ -855,9 +962,9 @@ function Home({
               }}
             >
               {t("browse.loadMore")}
-            </button>
+            </Button>
           ) : (
-            <button type="button" className="link-btn" onClick={onBrowseAll}>
+            <button type="button" className={linkBtn} onClick={onBrowseAll}>
               {t("browse.browseAll")}
             </button>
           )}
@@ -872,11 +979,13 @@ function Rail({
   tiles,
   filter,
   downloads,
+  statusOf,
   onOpen,
 }: {
   tiles: Tile[];
   filter: Filter;
   downloads: Downloads;
+  statusOf: StatusOf;
   onOpen: (id: number) => void;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -917,10 +1026,10 @@ function Rail({
 
   return (
     <>
-      <div className="rail-wrap">
+      <div className="relative">
         <div
           ref={trackRef}
-          className="rail"
+          className={browseTile.rail}
           role="region"
           tabIndex={0}
           aria-label={t("browse.railLabel")}
@@ -938,41 +1047,42 @@ function Rail({
               tile={x}
               blurred={isBlurred(filter, x.id, x.visibility)}
               dl={downloads.get(x.id)}
+              status={statusOf(x.id)}
               onReveal={filter.reveal}
               onOpen={onOpen}
             />
           ))}
         </div>
-        <button
-          type="button"
-          className="btn nav-arrow prev"
+        <Button
+          variant="outline"
+          className="absolute top-1/2 z-2 min-h-9 w-9 -translate-y-1/2 rounded-full border-(color:--border-strong) bg-[oklch(0.145_0.004_115/0.72)] p-0 backdrop-blur-[8px] aria-disabled:opacity-25 start-(--space-2)"
           aria-label={t("browse.railPrev")}
           aria-disabled={pos.index <= 0 ? "true" : undefined}
           onClick={() => go(pos.index - 1)}
         >
-          <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+          <svg className="size-4 flex-none" viewBox="0 0 20 20" aria-hidden="true">
             <path d="m12.5 4-6 6 6 6" fill="none" stroke="currentColor" strokeWidth="2" />
           </svg>
-        </button>
-        <button
-          type="button"
-          className="btn nav-arrow next"
+        </Button>
+        <Button
+          variant="outline"
+          className="absolute top-1/2 z-2 min-h-9 w-9 -translate-y-1/2 rounded-full border-(color:--border-strong) bg-[oklch(0.145_0.004_115/0.72)] p-0 backdrop-blur-[8px] aria-disabled:opacity-25 end-(--space-2)"
           aria-label={t("browse.railNext")}
           aria-disabled={pos.atEnd ? "true" : undefined}
           onClick={() => go(pos.index + 1)}
         >
-          <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+          <svg className="size-4 flex-none" viewBox="0 0 20 20" aria-hidden="true">
             <path d="m7.5 4 6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" />
           </svg>
-        </button>
+        </Button>
       </div>
       {pos.pages > 1 && (
-        <div className="dots">
+        <div className="flex justify-center gap-1">
           {Array.from({ length: pos.pages }, (_, p) => (
             <button
               key={p}
               type="button"
-              className="dot"
+              className="grid size-(--control-sm) place-items-center before:size-1.5 before:rounded-full before:bg-[oklch(1_0_0/0.2)] before:content-[''] before:[transition:background-color_var(--dur)_var(--ease),width_var(--dur-slow)_var(--ease)] hover:before:bg-[oklch(1_0_0/0.45)] aria-[current=true]:before:w-5 aria-[current=true]:before:bg-foreground"
               aria-label={t("browse.pageLabel", { page: p + 1 })}
               aria-current={p === pos.index ? "true" : undefined}
               onClick={() => go(p)}
@@ -986,11 +1096,11 @@ function Rail({
 
 function LoadError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="empty-state" role="alert">
-      <p className="empty-copy">{t("browse.loadError")}</p>
-      <button type="button" className="btn" onClick={onRetry}>
+    <div className={emptyState} role="alert">
+      <p className={emptyCopy}>{t("browse.loadError")}</p>
+      <Button variant="outline" onClick={onRetry}>
         {t("browse.retry")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1004,7 +1114,7 @@ function Listing({
   searchDraft,
   filter,
   downloads,
-  installedGbIds,
+  statusOf,
   onOpen,
   onSort,
   onSearchDraft,
@@ -1020,7 +1130,7 @@ function Listing({
   searchDraft: string;
   filter: Filter;
   downloads: Downloads;
-  installedGbIds: Set<number>;
+  statusOf: StatusOf;
   onOpen: (id: number) => void;
   onSort: (s: SortOption) => void;
   onSearchDraft: (s: string) => void;
@@ -1072,12 +1182,14 @@ function Listing({
   const empty = done && !error && !waiting && visible.length === 0;
 
   return (
-    <div className="listing">
-      <div className="toolbar">
-        <h2>{title}</h2>
-        <span className="total tabular">{t("browse.showing", { count: num(visible.length) })}</span>
+    <div>
+      <div className="sticky top-0 z-3 flex flex-wrap items-center gap-(--space-3) border-b border-border bg-background px-(--space-4) py-(--space-3)">
+        <h2 className={headingClass}>{title}</h2>
+        <span className="text-(length:--text-sm) text-(color:--subtle-foreground) tabular-nums">
+          {t("browse.showing", { count: num(visible.length) })}
+        </span>
         <form
-          className="mod-search"
+          className="ms-auto max-w-[26rem] flex-[1_1_16rem]"
           role="search"
           onSubmit={(e) => {
             e.preventDefault();
@@ -1093,8 +1205,7 @@ function Listing({
             aria-label={t("browse.searchPlaceholder")}
           />
         </form>
-        <select
-          className="tactical-select"
+        <Select
           value={sort}
           onChange={(e) => onSort(e.target.value as SortOption)}
           aria-label={t("browse.sortLabel")}
@@ -1103,34 +1214,34 @@ function Listing({
           <option value="Popular">{t("browse.sortPopular")}</option>
           <option value="Updated">{t("browse.sortUpdated")}</option>
           <option value="MostLiked">{t("browse.mostLiked")}</option>
-        </select>
+        </Select>
       </div>
 
       {empty ? (
-        <div className="empty-state">
+        <div className={emptyState}>
           {search ? (
             <>
-              <p className="empty-copy">{t("browse.emptySearch", { term: search })}</p>
-              <button type="button" className="btn" onClick={onClearSearch}>
+              <p className={emptyCopy}>{t("browse.emptySearch", { term: search })}</p>
+              <Button variant="outline" onClick={onClearSearch}>
                 {t("browse.clearSearch")}
-              </button>
+              </Button>
             </>
           ) : (
             <>
-              <p className="empty-copy">{t("browse.emptyCategory")}</p>
-              <button type="button" className="btn" onClick={onShowAll}>
+              <p className={emptyCopy}>{t("browse.emptyCategory")}</p>
+              <Button variant="outline" onClick={onShowAll}>
                 {t("browse.showAll")}
-              </button>
+              </Button>
             </>
           )}
         </div>
       ) : (
-        <div className="grid" aria-busy={loading}>
+        <div className={cn(gridClass, "p-(--space-4)")} aria-busy={loading}>
           {visible.map((m) => (
             <ModCard
               key={m.id}
               mod={m}
-              installed={installedGbIds.has(m.id)}
+              status={statusOf(m.id)}
               blurred={isBlurred(filter, m.id, m.visibility)}
               dl={downloads.get(m.id)}
               onReveal={filter.reveal}
@@ -1141,8 +1252,12 @@ function Listing({
         </div>
       )}
       {error && <LoadError onRetry={loadNext} />}
-      <div className="sentinel" ref={sentinelRef} />
-      {done && !empty && <p className="list-end">{t("browse.noMore")}</p>}
+      <div className="h-[0.0625rem]" ref={sentinelRef} />
+      {done && !empty && (
+        <p className="px-(--space-4) pt-(--space-5) pb-(--space-6) text-center text-(length:--text-sm) text-(color:--subtle-foreground)">
+          {t("browse.noMore")}
+        </p>
+      )}
     </div>
   );
 }

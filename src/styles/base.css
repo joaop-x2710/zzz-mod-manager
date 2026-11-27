@@ -563,7 +563,6 @@ html:not([data-kbd]) .modal-backdrop :focus-visible {
 }
 
 .char-list,
-.cat-list,
 .mod-list,
 .detail-scroll {
   flex: 1;
@@ -672,8 +671,7 @@ html:not([data-kbd]) .modal-backdrop :focus-visible {
 }
 
 /* ---------- Sliding tab indicator (Framer Motion layoutId) ---------- */
-.tab-btn,
-.catbar button {
+.tab-btn {
   position: relative;
 }
 
@@ -705,8 +703,7 @@ html:not([data-kbd]) .modal-backdrop :focus-visible {
   grid-area: 1 / 1;
 }
 
-.tab-btn:focus-visible,
-.catbar button:focus-visible {
+.tab-btn:focus-visible {
   outline-offset: -2px;
 }
 

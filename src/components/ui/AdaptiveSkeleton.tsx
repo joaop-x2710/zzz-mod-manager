@@ -92,15 +92,29 @@ export function saveProfileShape(shape: Partial<ProfileShape>): void {
   });
 }
 
+const tileMotion =
+  "[transition:border-color_var(--dur)_var(--ease),background-color_var(--dur)_var(--ease),scale_var(--dur-fast)_ease-out] has-[h3>button:active]:scale-[0.985]";
+
+// Tile shells shared by the Browse tiles and their skeletons. Card children carry mx-2, mini-card children mx-1.5.
+export const browseTile = {
+  card: `relative grid content-start gap-1.5 rounded-lg border border-border bg-card p-[4px] pb-3 [content-visibility:auto] [contain-intrinsic-size:auto_18rem] hover:border-(color:--border-strong) hover:bg-popover focus-within:border-(color:--border-strong) focus-within:bg-popover ${tileMotion}`,
+  miniCard: `group relative grid min-w-0 content-start gap-1.5 rounded-lg border border-border bg-background p-[4px] pb-2 hover:border-(color:--border-strong) hover:bg-popover ${tileMotion}`,
+  hero: `group relative grid aspect-[16/7] overflow-hidden rounded-lg border border-border bg-background *:[grid-area:1/1] hover:border-(color:--border-strong) ${tileMotion}`,
+  heroes: "grid gap-(--space-4) @min-[40rem]:grid-cols-2",
+  thumbWrap: "relative overflow-hidden rounded-sm bg-muted",
+  // Children are the snap pages; Rail's JS reads their offsetLeft. Container = the trend panel.
+  rail: "flex gap-(--space-4) overflow-x-auto snap-x snap-mandatory scroll-smooth overscroll-x-contain p-[2px] [scrollbar-width:none] focus-visible:-outline-offset-2 motion-reduce:scroll-auto *:shrink-0 *:basis-full *:snap-start @min-[30rem]:*:basis-[calc((100%_-_var(--space-4))/2)] @min-[50rem]:*:basis-[calc((100%_-_2*var(--space-4))/3)] @min-[70rem]:*:basis-[calc((100%_-_3*var(--space-4))/4)]",
+};
+
 export function BrowseCardSkeleton() {
   return (
-    <article className="card is-skeleton" data-loading="" aria-hidden="true">
-      <div className="thumb-wrap">
+    <article className={`${browseTile.card} pointer-events-none`} data-loading="" aria-hidden="true">
+      <div className={browseTile.thumbWrap}>
         <div className="thumb sk-b" />
       </div>
-      <div className="sk-line sk-t" style={{ width: "86%" }} />
-      <div className="sk-line sk-t short" style={{ width: "52%" }} />
-      <div className="sk-line sk-t sk-sm" style={{ width: "68%" }} />
+      <div className="sk-line sk-t mx-2" style={{ width: "86%" }} />
+      <div className="sk-line sk-t mx-2" style={{ width: "52%" }} />
+      <div className="sk-line sk-t sk-sm mx-2" style={{ width: "68%" }} />
     </article>
   );
 }
@@ -118,21 +132,21 @@ export function BrowseGridSkeleton({ count }: { count: number }) {
 export function BrowseTrendingSkeleton({ shape }: { shape: BrowseHomeShape }) {
   return (
     <div data-loading="" aria-busy="true" aria-hidden="true">
-      <div className="heroes">
+      <div className={browseTile.heroes}>
         {Array.from({ length: shape.heroes }, (_, i) => (
-          <div key={`hsk-${i}`} className="hero sk-b" />
+          <div key={`hsk-${i}`} className={`${browseTile.hero} sk-b`} />
         ))}
       </div>
       {shape.rail > 0 && (
-        <div className="rail-wrap" style={{ marginTop: "var(--space-4)" }}>
-          <div className="rail">
+        <div className="relative mt-(--space-4)">
+          <div className={browseTile.rail}>
             {Array.from({ length: shape.rail }, (_, i) => (
-              <div key={`rsk-${i}`} className="mini-card">
-                <div className="thumb-wrap">
+              <div key={`rsk-${i}`} className={browseTile.miniCard}>
+                <div className={browseTile.thumbWrap}>
                   <div className="thumb sk-b" />
                 </div>
-                <div className="sk-line sk-t" style={{ width: "82%" }} />
-                <div className="sk-line sk-t sk-sm" style={{ width: "54%" }} />
+                <div className="sk-line sk-t mx-1.5" style={{ width: "82%" }} />
+                <div className="sk-line sk-t sk-sm mx-1.5" style={{ width: "54%" }} />
               </div>
             ))}
           </div>
