@@ -43,7 +43,7 @@ export function Dialog({
 
   // Toasts sit above the overlay and stay clickable; using one must not dismiss the dialog
   const blockOutside = (e: Event) => {
-    if (busy || (e.target instanceof Element && e.target.closest(".toasts"))) e.preventDefault();
+    if (busy || (e.target instanceof Element && e.target.closest(".toasts, [data-radix-popper-content-wrapper]"))) e.preventDefault();
   };
 
   return (
