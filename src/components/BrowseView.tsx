@@ -691,17 +691,18 @@ const ModCard = memo(function ModCard({
 const Hero = memo(function Hero({
   tile,
   desc,
+  art,
   blurred,
   dl,
   status,
   onReveal,
   onOpen,
-}: TileProps & { desc: string | undefined }) {
+}: TileProps & { desc: string | undefined; art: string | undefined }) {
   return (
     <article className={cn(browseTile.hero, thumbFx(blurred))}>
       {/* Blurred heroes decode the small thumb: nobody sees the detail under the blur. */}
       <Thumb
-        src={blurred ? tile.thumb ?? tile.image : tile.image ?? tile.thumb}
+        src={blurred ? tile.thumb ?? tile.image : art ?? tile.image ?? tile.thumb}
         alt={tile.name}
         className="h-full [--thumb-ratio:auto]"
       />
@@ -735,7 +736,7 @@ const MiniCard = memo(function MiniCard({ tile, blurred, dl, status, onReveal, o
   return (
     <article className={cn(browseTile.miniCard, thumbFx(blurred))}>
       <div className={browseTile.thumbWrap}>
-        <Thumb src={tile.thumb ?? tile.image} alt={tile.name} />
+        <Thumb src={blurred ? tile.thumb ?? tile.image : tile.image ?? tile.thumb} alt={tile.name} />
         {blurred && <ReviewButton id={tile.id} name={tile.name} onReveal={onReveal} />}
       </div>
       <StatusPill status={status} />
@@ -768,6 +769,8 @@ function Home({
   const [trendError, setTrendError] = useState<string | null>(null);
   const [trendTry, setTrendTry] = useState(0);
   const [descs, setDescs] = useState<Record<number, string>>({});
+  // Original-size art from the profile: the 800px TopSubs image is soft on a hero this wide.
+  const [heroArt, setHeroArt] = useState<Record<number, string>>({});
   const [clicks, setClicks] = useState(0);
   const [homeShape] = useState(loadBrowseHomeShape);
   // Featured pages already pulled into the trending pool.
@@ -857,7 +860,11 @@ function Home({
       if (askedRef.current.has(id)) continue;
       askedRef.current.add(id);
       void gbProfile(id)
-        .then((p) => setDescs((prev) => ({ ...prev, [id]: sanitizeHtmlToText(p.description).replace(/\s+/g, " ").trim() })))
+        .then((p) => {
+          setDescs((prev) => ({ ...prev, [id]: sanitizeHtmlToText(p.description).replace(/\s+/g, " ").trim() }));
+          const art = p.image_urls[0]?.file;
+          if (art) setHeroArt((prev) => ({ ...prev, [id]: art }));
+        })
         .catch(() => setDescs((prev) => ({ ...prev, [id]: "" })));
     }
   }, [heroKey]);
@@ -915,6 +922,7 @@ function Home({
                   key={h.id}
                   tile={h}
                   desc={descs[h.id]}
+                  art={heroArt[h.id]}
                   blurred={isBlurred(filter, h.id, h.visibility)}
                   dl={downloads.get(h.id)}
                   status={statusOf(h.id)}
