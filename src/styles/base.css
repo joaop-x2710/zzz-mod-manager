@@ -115,11 +115,6 @@
   }
 }
 
-/* Modal opens with focus on Cancel; hide the ring until a key is pressed (data-kbd set in main.tsx) */
-html:not([data-kbd]) .modal-backdrop :focus-visible {
-  outline: none;
-}
-
 ::selection {
   background: oklch(0.951 0.21 116.3 / 0.3);
 }

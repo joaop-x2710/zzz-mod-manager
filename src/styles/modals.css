@@ -1,69 +1,6 @@
-/* Modals & Drawers */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: var(--overlay);
-  backdrop-filter: blur(3px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-5);
-}
+/* Modals & Drawers: only what Tailwind cannot express or what is shared with other screens */
 
-.modal-panel,
-.drawer-panel {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--card);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-modal), var(--edge);
-  overflow: hidden;
-}
-
-.modal-panel {
-  inline-size: min(40rem, 92vw);
-  max-block-size: 85dvh;
-}
-
-.drawer-panel {
-  inline-size: min(64rem, 92vw);
-  max-block-size: 90dvh;
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  background: var(--background);
-  border-bottom: 1px solid var(--border);
-}
-
-.modal-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.modal-title {
-  font-size: var(--text-xl);
-  font-weight: 600;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.modal-title-warn {
-  color: var(--warning);
-}
-
-.modal-body,
+/* Profile modal and its skeleton (AdaptiveSkeleton.tsx) share these layout classes */
 .drawer-body {
   padding: var(--space-5);
   overflow-y: auto;
@@ -74,218 +11,11 @@
   gap: var(--space-5);
 }
 
-.modal-copy {
-  margin: 0;
-  color: var(--foreground);
-}
-
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
-  background: var(--background);
-  border-top: 1px solid var(--border);
-}
-
-/* Conflict modal */
-.cx-backdrop {
-  padding: var(--space-4);
-  backdrop-filter: blur(4px);
-}
-
-.cx {
-  display: flex;
-  flex-direction: column;
-  width: min(50rem, 100%);
-  max-height: calc(100dvh - 2 * var(--space-4));
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-  box-shadow: var(--shadow-modal), var(--edge);
-  overflow: hidden;
-}
-
-.cx:focus { outline: none; }
-
-.cx-head {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-1) var(--space-4);
-  padding: var(--space-4) var(--space-5);
-  border-block-end: 1px solid var(--border);
-  background: var(--background);
-}
-
-.cx-avatar {
-  grid-row: span 2;
-  width: 2.75rem;
-  height: 2.75rem;
-  aspect-ratio: 1;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-}
-
+/* Conflict modal: these fight unlayered rules (.thumb-fallback, .slide in library.css), Tailwind cannot win */
 .cx-avatar .thumb-fallback { color: transparent; }
+.cx-preview.slide { aspect-ratio: 16 / 9; }
 
-.cx-title {
-  font-weight: 600;
-  font-size: var(--text-lg);
-  line-height: 1.3;
-  color: var(--foreground);
-  overflow-wrap: anywhere;
-}
-
-.cx-sub {
-  font-size: var(--text-sm);
-  color: var(--muted-foreground);
-}
-
-.cx-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-rows: max-content max-content;
-  grid-template-areas: "l-label . r-label" "left swap right";
-  align-items: start;
-  gap: var(--space-2) var(--space-4);
-  min-height: 0;
-  padding: var(--space-4) var(--space-5) var(--space-5);
-  overflow-y: auto;
-}
-
-.cx-label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-weight: 500;
-  font-size: var(--text-sm);
-  color: var(--muted-foreground);
-}
-
-.cx-label .num {
-  padding: 0 0.375rem;
-  border-radius: var(--radius-sm);
-  background: oklch(0.78 0.15 65 / 0.12);
-  border: 1px solid oklch(0.78 0.15 65 / 0.28);
-  color: var(--warning);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-}
-
-.cx-label-l { grid-area: l-label; }
-.cx-label-r { grid-area: r-label; }
-
-.cx-stack {
-  grid-area: left;
-  display: grid;
-  gap: var(--space-3);
-  max-height: min(30rem, 100dvh - 20rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 2px var(--space-1) 2px 2px;
-  scrollbar-width: thin;
-  scrollbar-gutter: stable;
-}
-
-.cx-stack.has-more {
-  mask-image: linear-gradient(to bottom, black calc(100% - 7rem), transparent);
-}
-
-.cx-right {
-  grid-area: right;
-  display: grid;
-  padding: 2px var(--space-1) 2px 2px;
-  overflow: hidden;
-  scrollbar-width: thin;
-  scrollbar-gutter: stable;
-}
-
-.cx-swap {
-  grid-area: swap;
-  align-self: center;
-  width: var(--control-lg);
-  min-height: var(--control-lg);
-  padding: 0;
-  border-radius: 999px;
-  color: var(--primary);
-}
-
-.cx-swap:hover:not(:disabled) {
-  border-color: oklch(0.951 0.21 116.3 / 0.5);
-}
-
-/* Swap animation: the moving cards are fixed ghosts (see ConflictModal), the rest of the stack fades */
-@media (prefers-reduced-motion: no-preference) {
-  .cx-swap .icon,
-  .cx-stack .cx-card {
-    transition: transform 500ms var(--ease-in-out), opacity 250ms var(--ease-in-out);
-  }
-}
-
-.is-swapping .cx-swap .icon { transform: rotate(180deg); }
-.is-swapping .cx-stack .cx-card { opacity: 0; }
-
-.cx-card {
-  display: grid;
-  gap: 0.25rem;
-  padding-block-end: var(--space-3);
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--background);
-  overflow: hidden;
-}
-
-.cx-card > :not(.cx-preview) { margin-inline: var(--space-3); min-width: 0; }
-.cx-card > :first-child:not(.cx-preview) { margin-block-start: var(--space-3); }
-.cx-right .cx-card { border-color: oklch(0.951 0.21 116.3 / 0.45); }
-
-.cx-preview.slide {
-  aspect-ratio: 16 / 9;
-  margin-block-end: var(--space-1);
-  border-block-end: 1px solid var(--border);
-}
-
-.cx-preview .badge {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: var(--space-2);
-  inset-inline-start: var(--space-2);
-  backdrop-filter: blur(8px);
-  background: oklch(0.145 0.004 115 / 0.78);
-}
-
-.cx-card-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  font-size: var(--text-md);
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--foreground);
-}
-
-.cx-by { font-size: var(--text-xs); color: var(--muted-foreground); }
-
-.cx-file {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--subtle-foreground);
-  overflow-wrap: anywhere;
-}
-
-.cx-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--muted-foreground);
-}
-
+/* Hash and file details (ConflictModal, FileChecklist, OverlapsView) */
 .cx-hashes {
   margin-block-start: var(--space-1);
   font-size: var(--text-xs);
@@ -319,43 +49,6 @@
 .cx-hashes summary:hover { color: var(--foreground); }
 .cx-hashes p { color: var(--warning); margin-block: var(--space-1); }
 
-.cx-hash-list {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--card);
-  font-family: var(--font-mono);
-  color: var(--warning);
-  overflow-wrap: anywhere;
-}
-
-.cx-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0.875rem var(--space-5);
-  border-block-start: 1px solid var(--border);
-  background: var(--background);
-}
-
-.cx-foot .spacer { flex: 1; }
-
-.cx-keep {
-  color: var(--warning);
-  border-color: oklch(0.78 0.15 65 / 0.3);
-  background: oklch(0.78 0.15 65 / 0.06);
-}
-
-.cx-keep:hover:not(:disabled) {
-  border-color: oklch(0.78 0.15 65 / 0.5);
-  background: oklch(0.78 0.15 65 / 0.12);
-}
-
-.cx-keep .icon { color: var(--warning); }
-
 .cx-spin {
   width: 0.875rem;
   height: 0.875rem;
@@ -366,18 +59,6 @@
 }
 
 @keyframes cx-spin { to { rotate: 1turn; } }
-
-.modal-error {
-  margin: 0;
-  padding: 0 var(--space-5) var(--space-3);
-  color: var(--destructive);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-
-.modal-error:empty { padding: 0; }
-.modal-error-box { display: grid; justify-items: start; gap: var(--space-3); }
-.modal-error-box .modal-error { padding: 0; }
 
 .sk-list { display: grid; gap: var(--space-3); }
 .sk-list .sk-line {
@@ -391,17 +72,6 @@
 /* File checklist details: overrides the shared .cx-hashes p color (unlayered, Tailwind cannot win) */
 .file-details { margin-inline-start: calc(1rem + var(--space-2)); }
 .file-details p { color: var(--muted-foreground); overflow-wrap: anywhere; white-space: pre-wrap; }
-
-@media (width < 48rem) {
-  .cx-body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: repeat(5, max-content);
-    grid-template-areas: "l-label" "left" "swap" "r-label" "right";
-  }
-  .cx-swap { justify-self: center; rotate: 90deg; }
-  .cx-stack { max-height: 22rem; }
-  .cx-head, .cx-body, .cx-foot { padding-inline: var(--space-4); }
-}
 
 /* Profile modal (single-column vertical layout preserved) */
 .profile-meta-bar {
@@ -434,22 +104,6 @@
   font-size: var(--text-sm);
 }
 
-.pf-chip .icon {
-  width: 0.9375rem;
-  height: 0.9375rem;
-  color: var(--subtle-foreground);
-}
-
-.pf-chip dt {
-  font-weight: 500;
-  color: var(--subtle-foreground);
-}
-
-.pf-chip dd {
-  color: var(--foreground);
-  font-weight: 600;
-}
-
 .pf-row {
   display: flex;
   align-items: flex-start;
@@ -473,93 +127,6 @@
   font-size: var(--text-md);
 }
 
-.pf-installed-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.pf-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--control-lg);
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-  background: var(--background);
-  color: var(--foreground);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    border-color var(--dur) var(--ease),
-    background-color var(--dur) var(--ease);
-}
-
-.pf-toggle-btn:hover {
-  border-color: oklch(1 0 0 / 0.24);
-  background: var(--popover);
-}
-
-.pf-toggle-btn.is-enabled {
-  border-color: oklch(0.951 0.21 116.3 / 0.35);
-}
-
-.pf-delete-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: var(--control-lg);
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  background: oklch(0.55 0.19 25);
-  color: #fff;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--dur) var(--ease),
-    scale var(--dur-fast) ease-out;
-}
-
-.pf-delete-btn:hover {
-  background: oklch(0.49 0.2 25);
-}
-
-.pf-delete-btn:active {
-  scale: 0.97;
-}
-
-.pf-links {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-4);
-}
-
-.pf-hint { font-size: var(--text-xs); color: var(--warning); }
-
-.pf-link {
-  justify-self: center;
-  padding: var(--space-1);
-  border: 0;
-  font-size: var(--text-sm);
-  color: var(--muted-foreground);
-  text-underline-offset: 0.2em;
-  transition: color var(--dur) var(--ease);
-}
-
-.pf-link:hover:not(:disabled):not([aria-disabled="true"]) {
-  color: var(--foreground);
-  text-decoration: underline;
-}
-
 .pf-tabs {
   display: flex;
   gap: 0.25rem;
@@ -575,73 +142,6 @@
 .pf-tabs .tab-btn[aria-selected="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
   color: var(--foreground);
   font-weight: 600;
-}
-
-.pf-panel:focus-visible { outline-offset: 4px; }
-
-.pf-log { display: grid; gap: var(--space-3); }
-
-.pf-log-item {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--background);
-}
-
-.pf-log-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-}
-
-.pf-log-name {
-  font-size: var(--text-md);
-  font-weight: 600;
-  color: var(--foreground);
-  overflow-wrap: anywhere;
-}
-
-.pf-log-date {
-  margin-inline-start: auto;
-  font-size: var(--text-xs);
-  color: var(--subtle-foreground);
-}
-
-.pf-log-changes {
-  display: grid;
-  gap: 0.375rem;
-  font-size: var(--text-sm);
-  color: var(--muted-foreground);
-  overflow-wrap: anywhere;
-}
-
-.pf-log-cat {
-  margin-inline-end: var(--space-2);
-  font-weight: 600;
-  font-size: var(--text-xs);
-  color: var(--foreground);
-}
-
-.pf-log-body,
-.pf-file-desc {
-  font-size: var(--text-sm);
-  color: var(--muted-foreground);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.pf-log + .sk-list,
-.pf-log + .modal-error-box,
-.pf-more { margin-block-start: var(--space-3); }
-
-.pf-md5 {
-  margin-block-start: var(--space-1);
-  color: var(--subtle-foreground);
-  font-size: 0.6875rem;
-  overflow-wrap: anywhere;
 }
 
 @media (width < 48rem) {
@@ -686,20 +186,6 @@
   border-color: var(--primary);
 }
 
-.strip-thumb-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top;
-  display: block;
-}
-
-.section-label {
-  font-size: var(--text-md);
-  font-weight: 600;
-  color: var(--foreground);
-}
-
 .profile-description {
   padding: var(--space-4);
   border-radius: var(--radius-md);
@@ -712,42 +198,4 @@
   color: var(--muted-foreground);
   max-block-size: 16rem;
   overflow-y: auto;
-}
-
-.profile-files-list {
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--background);
-  overflow: hidden;
-}
-
-.profile-file-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: 0.75rem 0.875rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.profile-file-row:last-child { border-bottom: none; }
-.profile-file-info { min-width: 0; flex: 1; }
-
-.profile-file-name {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--foreground);
-  word-break: break-all;
-}
-
-.profile-file-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--muted-foreground);
-  margin-top: var(--space-1);
 }

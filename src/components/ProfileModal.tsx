@@ -6,12 +6,15 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AnimatePresence, motion } from "framer-motion";
 import { t } from "../i18n";
 import { gbUpdates } from "../api/tauri";
+import { cn } from "../lib/utils";
 import { Thumb } from "./Thumb";
 import { DownloadFilesModal } from "./DownloadFilesModal";
 import { TabIndicator } from "./ui/TabIndicator";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Dialog, DialogTitle } from "./ui/dialog";
 import {
   ProfileSkeleton,
   loadProfileShape,
@@ -60,9 +63,13 @@ const ICONS = {
   trash: "M4 6h12m-9.5 0 .7 10.5h5.6L13.5 6M8 6V4h4v2m-3.5 3v4.5m3-4.5v4.5",
 };
 
-function ChipIcon({ d }: { d: string }) {
+const link =
+  "border-0 p-(--space-1) text-(length:--text-sm) text-muted-foreground underline-offset-[0.2em] [transition:color_var(--dur)_var(--ease)] hover:text-foreground hover:underline";
+const prose = "text-(length:--text-sm) whitespace-pre-wrap text-muted-foreground wrap-anywhere";
+
+function ChipIcon({ d, className = "icon" }: { d: string; className?: string }) {
   return (
-    <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+    <svg className={className} viewBox="0 0 20 20" aria-hidden="true">
       <path d={d} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
     </svg>
   );
@@ -118,18 +125,6 @@ export function ProfileModal({
       tab,
     });
   }, [profile, tab]);
-
-  useEffect(() => {
-    // The file picker handles its own Esc; don't close the profile under it
-    if (modId === null || pickerOpen) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [modId, pickerOpen, onClose]);
 
   const activePreviewUrl =
     profile && profile.preview_urls.length > 0
@@ -218,38 +213,24 @@ export function ProfileModal({
 
   return (
     <>
-      <AnimatePresence>
-        {modId !== null && (
-          <motion.div
-            key="profile-modal"
-            className="modal-backdrop"
-            role="dialog"
-            aria-modal="true"
-            aria-label={profile?.name ?? t("profile.loading")}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            onClick={onClose}
-          >
-            <motion.div
-              className="drawer-panel"
-              initial={{ opacity: 0, scale: 0.97 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.97 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="modal-header">
-                <div className="modal-title-wrap">
-                  <h2 className="tactical-heading modal-title">
+      {/* The file picker is its own Radix layer on top, so Esc and outside clicks only close it */}
+      <Dialog
+        open={modId !== null}
+        onCancel={onClose}
+        overlayClassName="p-(--space-5) backdrop-blur-[3px]"
+        className="max-h-[90dvh] min-h-0 w-[min(64rem,92vw)]"
+        aria-describedby={undefined}
+      >
+              <div className="flex items-center justify-between gap-(--space-3) border-b border-border bg-background px-(--space-5) py-(--space-4)">
+                <div className="flex min-w-0 items-center gap-(--space-3)">
+                  <DialogTitle className="tactical-heading truncate text-(length:--text-xl) leading-[1.25] font-semibold">
                     {profile ? profile.name : t("profile.loading")}
-                  </h2>
-                  {isInstalled && <span className="badge badge-ok">{t("browse.installed")}</span>}
+                  </DialogTitle>
+                  {isInstalled && <Badge variant="ok">{t("browse.installed")}</Badge>}
                 </div>
-                <button type="button" className="action-btn" onClick={onClose}>
+                <Button variant="outline" onClick={onClose}>
                   {t("action.close")}
-                </button>
+                </Button>
               </div>
 
               {loading || !profile ? (
@@ -270,9 +251,12 @@ export function ProfileModal({
                 <dl className="pf-chips">
                   {chips.map((c) => (
                     <div key={c.key} className="pf-chip">
-                      <ChipIcon d={ICONS[c.key]} />
-                      <dt>{c.label}</dt>
-                      <dd className="tabular" title={"title" in c ? c.title : undefined}>
+                      <ChipIcon
+                        d={ICONS[c.key]}
+                        className="size-[0.9375rem] flex-none text-(color:--subtle-foreground)"
+                      />
+                      <dt className="font-medium text-(color:--subtle-foreground)">{c.label}</dt>
+                      <dd className="tabular font-semibold text-foreground" title={"title" in c ? c.title : undefined}>
                         {c.value}
                       </dd>
                     </div>
@@ -303,15 +287,20 @@ export function ProfileModal({
                           aria-label={t("profile.previewN", { n: idx + 1 })}
                           onClick={() => setActivePreviewIdx(idx)}
                         >
-                          <img src={url} alt="" className="strip-thumb-img" loading="lazy" />
+                          <img src={url} alt="" className="block size-full object-cover object-top" loading="lazy" />
                         </button>
                       ))}
                   </div>
                   <div className="pf-dl">
                     {installedMod ? (
-                      <div className="pf-installed-actions">
+                      <div className="flex flex-wrap items-center gap-(--space-2)">
                         <label
-                          className={`pf-toggle-btn${installedMod.enabled ? " is-enabled" : ""}`}
+                          className={cn(
+                            "inline-flex min-h-(--control-lg) cursor-pointer items-center gap-(--space-3) rounded-md border border-(color:--border-strong) bg-background px-(--space-4) text-(length:--text-sm) font-semibold whitespace-nowrap text-foreground [transition:border-color_var(--dur)_var(--ease),background-color_var(--dur)_var(--ease)] hover:border-[oklch(1_0_0/0.24)] hover:bg-popover",
+                            // The enabled border also wins over the hover border
+                            installedMod.enabled &&
+                              "border-[oklch(0.951_0.21_116.3/0.35)] hover:border-[oklch(0.951_0.21_116.3/0.35)]",
+                          )}
                         >
                           <input
                             type="checkbox"
@@ -332,7 +321,7 @@ export function ProfileModal({
                         </label>
                         <button
                           type="button"
-                          className="pf-delete-btn"
+                          className="inline-flex min-h-(--control-lg) cursor-pointer items-center justify-center gap-(--space-2) rounded-md border border-transparent bg-[oklch(0.55_0.19_25)] px-(--space-4) text-(length:--text-sm) font-semibold whitespace-nowrap text-white [transition:background-color_var(--dur)_var(--ease),scale_var(--dur-fast)_ease-out] hover:bg-[oklch(0.49_0.2_25)] active:scale-97"
                           onClick={() => onDeleteMod(installedMod)}
                         >
                           <ChipIcon d={ICONS.trash} />
@@ -341,9 +330,8 @@ export function ProfileModal({
                       </div>
                     ) : (
                       <>
-                        <button
-                          type="button"
-                          className="btn-primary pf-dl-btn"
+                        <Button
+                          className="pf-dl-btn"
                           disabled={!canDownload || isDownloading}
                           aria-disabled={!canDownload || isDownloading ? "true" : undefined}
                           aria-describedby={canDownload || isDownloading ? undefined : hintId}
@@ -360,26 +348,26 @@ export function ProfileModal({
                               {t("profile.download")}
                             </>
                           )}
-                        </button>
+                        </Button>
                         {!canDownload && (
-                          <p className="pf-hint" id={hintId}>
+                          <p className="text-(length:--text-xs) text-warning" id={hintId}>
                             {modsDirExists ? t("profile.noFiles") : t("banner.missingDir.title")}
                           </p>
                         )}
                       </>
                     )}
-                    <div className="pf-links">
+                    <div className="flex items-center justify-end gap-(--space-4)">
                       {installedMod && canDownload && (
                         <button
                           type="button"
-                          className="pf-link"
+                          className={link}
                           onClick={() => setPickerOpen(true)}
                         >
                           {t("profile.downloadMore")}
                         </button>
                       )}
                       {profile.profile_url && (
-                        <button type="button" className="pf-link" onClick={handleOpenExternal}>
+                        <button type="button" className={link} onClick={handleOpenExternal}>
                           {t("profile.openExternal")}
                         </button>
                       )}
@@ -423,7 +411,7 @@ export function ProfileModal({
               </div>
 
               <div
-                className="pf-panel"
+                className="pf-panel focus-visible:outline-offset-4"
                 id={panelId}
                 role="tabpanel"
                 aria-labelledby={tabId(tab)}
@@ -441,40 +429,40 @@ export function ProfileModal({
                       <p className="empty-copy">{t("profile.noChangelog")}</p>
                     )}
                     {log && log.items.length > 0 && (
-                      <ol className="pf-log">
+                      <ol className="grid gap-(--space-3)">
                         {log.items.map((u) => {
                           const body = sanitizeHtmlToText(u.text);
                           return (
-                            <li key={u.id} className="pf-log-item">
-                              <div className="pf-log-head">
-                                <h3 className="pf-log-name">{u.name}</h3>
+                            <li key={u.id} className="grid gap-(--space-2) rounded-md border border-border bg-background p-(--space-3)">
+                              <div className="flex flex-wrap items-center gap-x-(--space-3) gap-y-(--space-2)">
+                                <h3 className="text-(length:--text-md) font-semibold text-foreground wrap-anywhere">{u.name}</h3>
                                 {u.version && (
-                                  <span className="badge badge-muted">
+                                  <Badge>
                                     {t("conflict.version", {
                                       version: u.version,
                                     })}
-                                  </span>
+                                  </Badge>
                                 )}
                                 <span
-                                  className="pf-log-date tabular"
+                                  className="ms-auto text-(length:--text-xs) text-(color:--subtle-foreground) tabular"
                                   title={formatDateTime(u.date_added)}
                                 >
                                   {formatEpochDate(u.date_added)}
                                 </span>
                               </div>
                               {u.changes.length > 0 && (
-                                <ul className="pf-log-changes">
+                                <ul className="grid gap-1.5 text-(length:--text-sm) text-muted-foreground wrap-anywhere">
                                   {u.changes.map((c, i) => (
                                     <li key={i}>
                                       {c.category && (
-                                        <span className="pf-log-cat">{c.category}</span>
+                                        <span className="me-(--space-2) text-(length:--text-xs) font-semibold text-foreground">{c.category}</span>
                                       )}
                                       {sanitizeHtmlToText(c.text)}
                                     </li>
                                   ))}
                                 </ul>
                               )}
-                              {body && <p className="pf-log-body">{body}</p>}
+                              {body && <p className={prose}>{body}</p>}
                             </li>
                           );
                         })}
@@ -482,7 +470,7 @@ export function ProfileModal({
                     )}
                     {logBusy && (
                       <div
-                        className="sk-list"
+                        className="sk-list [ol+&]:mt-(--space-3)"
                         role="status"
                         aria-label={t("profile.changelogLoading")}
                       >
@@ -491,25 +479,22 @@ export function ProfileModal({
                       </div>
                     )}
                     {logError && (
-                      <div className="modal-error-box" role="alert">
-                        <p className="modal-error">{logError}</p>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => loadLog(log ? log.page + 1 : 1)}
-                        >
+                      <div className="grid justify-items-start gap-(--space-3) [ol+&]:mt-(--space-3)" role="alert">
+                        <p className="text-(length:--text-sm) text-destructive wrap-anywhere">{logError}</p>
+                        <Button variant="outline" size="sm" onClick={() => loadLog(log ? log.page + 1 : 1)}>
                           {t("reinstall.retry")}
-                        </button>
+                        </Button>
                       </div>
                     )}
                     {log && !log.done && !logBusy && !logError && (
-                      <button
-                        type="button"
-                        className="btn btn-sm pf-more"
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-(--space-3)"
                         onClick={() => loadLog(log.page + 1)}
                       >
                         {t("browse.loadMore")}
-                      </button>
+                      </Button>
                     )}
                   </div>
                 )}
@@ -518,12 +503,15 @@ export function ProfileModal({
                   (profile.files.length === 0 ? (
                     <p className="empty-copy">{t("profile.noFiles")}</p>
                   ) : (
-                    <ul className="profile-files-list">
+                    <ul className="flex flex-col overflow-hidden rounded-md border border-border bg-background">
                       {profile.files.map((file) => (
-                        <li key={file.id} className="profile-file-row">
-                          <div className="profile-file-info">
-                            <span className="profile-file-name">{file.name}</span>
-                            <div className="profile-file-meta tabular">
+                        <li
+                          key={file.id}
+                          className="flex items-center justify-between gap-(--space-3) border-b border-border px-3.5 py-3 last:border-b-0"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono text-(length:--text-sm) font-medium break-all text-foreground">{file.name}</span>
+                            <div className="mt-(--space-1) flex flex-wrap gap-(--space-3) text-(length:--text-xs) text-muted-foreground tabular">
                               <span>{formatBytes(file.size)}</span>
                               <span>{formatEpochDate(file.date_added)}</span>
                               {file.download_count != null && (
@@ -534,9 +522,9 @@ export function ProfileModal({
                                 </span>
                               )}
                             </div>
-                            {file.description && <p className="pf-file-desc">{file.description}</p>}
+                            {file.description && <p className={prose}>{file.description}</p>}
                             {file.md5 && (
-                              <p className="mono-cell pf-md5">
+                              <p className="mt-(--space-1) font-mono text-[0.6875rem] tracking-normal text-(color:--subtle-foreground) tabular-nums wrap-anywhere">
                                 {t("profile.md5", { hash: file.md5 })}
                               </p>
                             )}
@@ -548,10 +536,7 @@ export function ProfileModal({
               </div>
             </div>
           )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      </Dialog>
 
       <DownloadFilesModal
         profile={pickerOpen ? profile : null}

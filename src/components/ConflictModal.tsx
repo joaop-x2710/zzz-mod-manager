@@ -1,10 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { AnimatePresence, motion } from "framer-motion";
 import { t } from "../i18n";
+import { cn } from "../lib/utils";
 import type { ConflictPolicy, ConflictReport, LibraryModDto } from "../types/ipc";
 import { formatEpochDate } from "../utils/format";
 import { Thumb } from "./Thumb";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
 export interface PendingConflictState {
   modId: string;
@@ -49,7 +52,7 @@ function HashDetails({ hashes, onToggle }: { hashes: string[]; onToggle: () => v
           ? t("conflict.hashCountOne")
           : t("conflict.hashCount", { count: hashes.length })}
       </p>
-      <ul className="cx-hash-list">
+      <ul className="grid gap-(--space-1) rounded-sm border border-border bg-card p-(--space-2) font-mono text-warning wrap-anywhere">
         {hashes.map((h) => (
           <li key={h}>{h}</li>
         ))}
@@ -66,30 +69,54 @@ interface CardProps {
   onToggle: () => void;
 }
 
+// .cx-card and .cx-preview are hooks for the swap code and the child selectors below
 function ModCard({ id, mod, hashes, installed, onToggle }: CardProps) {
   const meta = mod?.meta;
   const title = meta?.title || mod?.display_name || id;
   return (
-    <article className="cx-card" role="listitem">
+    <article
+      className={cn(
+        "cx-card grid gap-1 overflow-hidden rounded-(--radius) border bg-background pb-(--space-3) [&>:first-child:not(.cx-preview)]:mt-(--space-3) [&>:not(.cx-preview)]:mx-(--space-3) [&>:not(.cx-preview)]:min-w-0",
+        // Only the incoming card (right column) is not installed yet
+        installed ? "border-border" : "border-[oklch(0.951_0.21_116.3/0.45)]",
+      )}
+      role="listitem"
+    >
       {mod && (
-        <div className="slide cx-preview">
+        <div className="slide cx-preview mb-(--space-1) border-b border-border">
           <Thumb src={mod.preview_path ? convertFileSrc(mod.preview_path) : null} alt="" fit="contain" />
-          {installed && <span className="badge badge-ok">{t("conflict.installed")}</span>}
+          {installed && (
+            <Badge
+              variant="ok"
+              className="absolute top-(--space-2) start-(--space-2) z-1 bg-[oklch(0.145_0.004_115/0.78)] backdrop-blur-[8px]"
+            >
+              {t("conflict.installed")}
+            </Badge>
+          )}
         </div>
       )}
-      <h4 className="cx-card-title" title={title}>
+      <h4
+        className="line-clamp-2 text-(length:--text-md) leading-[1.3] font-semibold text-foreground wrap-anywhere"
+        title={title}
+      >
         {title}
       </h4>
-      {meta?.author && <p className="cx-by">{t("conflict.by", { author: meta.author })}</p>}
-      {meta?.file_name && <p className="cx-file">{meta.file_name}</p>}
+      {meta?.author && (
+        <p className="text-(length:--text-xs) text-muted-foreground">{t("conflict.by", { author: meta.author })}</p>
+      )}
+      {meta?.file_name && (
+        <p className="font-mono text-(length:--text-xs) text-(color:--subtle-foreground) wrap-anywhere">
+          {meta.file_name}
+        </p>
+      )}
       {mod &&
         (meta?.gb_id ? (
           meta.version && (
-            <p className="cx-meta tabular">{t("conflict.version", { version: meta.version })}</p>
+            <p className={metaLine}>{t("conflict.version", { version: meta.version })}</p>
           )
         ) : (
           // Local mods have no gb_id: no version, show the install date instead
-          <p className="cx-meta tabular">
+          <p className={metaLine}>
             <span>{t("conflict.localMod")}</span>
             {meta?.installed_at != null && (
               <span>{t("conflict.installedOn", { date: formatEpochDate(meta.installed_at) })}</span>
@@ -101,11 +128,14 @@ function ModCard({ id, mod, hashes, installed, onToggle }: CardProps) {
   );
 }
 
+const metaLine =
+  "flex flex-wrap items-center gap-x-(--space-3) gap-y-(--space-1) text-(length:--text-xs) text-muted-foreground tabular-nums";
+const label = "flex items-center gap-(--space-2) text-(length:--text-sm) font-medium text-muted-foreground";
+
 export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: ConflictModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
-  const backdropRef = useRef<HTMLDivElement>(null);
   const rightRef = useRef<HTMLDivElement>(null);
   const swapTimer = useRef(0);
   const ghosts = useRef<HTMLElement[]>([]);
@@ -113,31 +143,13 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
   const [choice, setChoice] = useState<ConflictPolicy>("Replace");
   const [animating, setAnimating] = useState(false);
   const locked = busy || animating;
-  const titleId = useId();
-  const subId = useId();
   const labelLId = useId();
   const labelRId = useId();
-  const open = pending !== null;
 
   const updateFade = () => {
     const s = stackRef.current;
     setHasMore(!!s && s.scrollTop + s.clientHeight < s.scrollHeight - 2);
   };
-
-  useLayoutEffect(updateFade, [pending]);
-
-  // Initial focus on Cancel, then give focus back to whatever opened the modal
-  useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    cancelRef.current?.focus();
-    return () => previous?.focus();
-  }, [open]);
-
-  // Disabled buttons drop focus; keep it inside the dialog while busy
-  useEffect(() => {
-    if (busy) panelRef.current?.focus();
-  }, [busy]);
 
   // Swap ghosts stay in place until the parent finishes; drop them if the modal is still open after
   useEffect(() => {
@@ -151,36 +163,6 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
 
   useEffect(() => () => window.clearTimeout(swapTimer.current), []);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        if (!locked) onCancel();
-        return;
-      }
-      const panel = panelRef.current;
-      if (e.key !== "Tab" || !panel) return;
-      const f = [...panel.querySelectorAll<HTMLElement>("button:not(:disabled), summary")];
-      if (!f.length) {
-        e.preventDefault();
-        return;
-      }
-      const first = f[0];
-      const last = f[f.length - 1];
-      const inside = panel.contains(document.activeElement);
-      if (e.shiftKey && (document.activeElement === first || !inside)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [open, locked, onCancel]);
-
   const target = pending ? mods.find((m) => m.id === pending.modId) : undefined;
   const targetName = target?.meta?.title || target?.display_name || pending?.modName || "";
   const count = pending?.conflicts.length ?? 0;
@@ -193,7 +175,8 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
   // place (fixed ghosts, so the scrolling stack does not clip them), then the real swap runs
   const swap = () => {
     const stack = stackRef.current;
-    const backdrop = backdropRef.current;
+    // The overlay: fixed and full screen, so the ghosts are not clipped by the panel
+    const backdrop = panelRef.current?.parentElement;
     const right = rightRef.current?.querySelector<HTMLElement>(".cx-card");
     const top = stack?.getBoundingClientRect().top ?? 0;
     const from = stack
@@ -246,126 +229,129 @@ export function ConflictModal({ pending, mods, busy, onResolve, onCancel }: Conf
   const swapping = busy && choice === "Replace";
 
   return (
-    <AnimatePresence>
+    <Dialog
+      ref={panelRef}
+      open={pending !== null}
+      busy={locked}
+      onCancel={onCancel}
+      aria-busy={busy}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        cancelRef.current?.focus();
+      }}
+    >
       {pending && (
-        <motion.div
-          key="conflict-modal"
-          ref={backdropRef}
-          className="modal-backdrop cx-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !locked) onCancel();
-          }}
-        >
-          <motion.div
-            ref={panelRef}
-            className={`cx${animating ? " is-swapping" : ""}`}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            aria-describedby={subId}
-            aria-busy={busy}
-            tabIndex={-1}
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.97 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          >
-        <header className="cx-head">
-          <Thumb
-            src={target?.preview_path ? convertFileSrc(target.preview_path) : null}
-            alt=""
-            className="cx-avatar"
-            eager
-          />
-          <h2 className="cx-title" id={titleId}>
-            {count === 1
-              ? t("conflict.titleOne", { name: targetName })
-              : t("conflict.title", { name: targetName, count })}
-          </h2>
-          <p className="cx-sub" id={subId}>
-            {t("conflict.subtitle")}
-          </p>
-        </header>
+        <>
+          <DialogHeader className="grid-cols-[auto_minmax(0,1fr)]">
+            <Thumb
+              src={target?.preview_path ? convertFileSrc(target.preview_path) : null}
+              alt=""
+              className="cx-avatar row-span-2 size-11 rounded-md border border-(color:--border-strong)"
+              eager
+            />
+            <DialogTitle>
+              {count === 1
+                ? t("conflict.titleOne", { name: targetName })
+                : t("conflict.title", { name: targetName, count })}
+            </DialogTitle>
+            <DialogDescription>{t("conflict.subtitle")}</DialogDescription>
+          </DialogHeader>
 
-        <div className="cx-body">
-          <h3 className="cx-label cx-label-l" id={labelLId}>
-            {t("conflict.activeNow")}
-            <span className="num tabular">{count}</span>
-          </h3>
-          <h3 className="cx-label cx-label-r" id={labelRId}>
-            {t("conflict.activating")}
-          </h3>
-          <div
-            ref={stackRef}
-            className={`cx-stack${hasMore ? " has-more" : ""}`}
-            role="list"
-            aria-labelledby={labelLId}
-            onScroll={updateFade}
-          >
-            {pending.conflicts.map((c) => (
+          <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] grid-rows-[max-content_max-content] items-start gap-x-(--space-4) gap-y-(--space-2) overflow-y-auto px-(--space-5) pt-(--space-4) pb-(--space-5) [grid-template-areas:'l-label_._r-label'_'left_swap_right'] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[repeat(5,max-content)] max-md:px-(--space-4) max-md:[grid-template-areas:'l-label'_'left'_'swap'_'r-label'_'right']">
+            <h3 className={cn(label, "[grid-area:l-label]")} id={labelLId}>
+              {t("conflict.activeNow")}
+              <span className="rounded-sm border border-[oklch(0.78_0.15_65/0.28)] bg-[oklch(0.78_0.15_65/0.12)] px-1.5 font-mono text-[0.6875rem] text-warning tabular-nums">
+                {count}
+              </span>
+            </h3>
+            <h3 className={cn(label, "[grid-area:r-label]")} id={labelRId}>
+              {t("conflict.activating")}
+            </h3>
+            <div
+              // Callback ref: the portal mounts after this commit, so measure the fade once the node exists
+              ref={(el) => {
+                stackRef.current = el;
+                if (el) updateFade();
+              }}
+              className={cn(
+                "grid max-h-[min(30rem,100dvh_-_20rem)] gap-(--space-3) overflow-y-auto overscroll-contain py-[2px] pr-(--space-1) pl-[2px] [scrollbar-gutter:stable] [scrollbar-width:thin] [grid-area:left] max-md:max-h-[22rem]",
+                // Swap animation: the moving cards are fixed ghosts, the rest of the stack fades
+                "motion-safe:*:[transition:transform_500ms_var(--ease-in-out),opacity_250ms_var(--ease-in-out)]",
+                hasMore && "[mask-image:linear-gradient(to_bottom,black_calc(100%_-_7rem),transparent)]",
+                animating && "*:opacity-0",
+              )}
+              role="list"
+              aria-labelledby={labelLId}
+              onScroll={updateFade}
+            >
+              {pending.conflicts.map((c) => (
+                <ModCard
+                  key={c.mod_id}
+                  id={c.mod_id}
+                  mod={mods.find((m) => m.id === c.mod_id)}
+                  hashes={c.hashes}
+                  installed
+                  onToggle={updateFade}
+                />
+              ))}
+            </div>
+            <Button
+              variant="outline"
+              className={cn(
+                "w-(--control-lg) min-h-(--control-lg) self-center rounded-full p-0 text-primary [grid-area:swap] hover:border-[oklch(0.951_0.21_116.3/0.5)] max-md:justify-self-center max-md:rotate-90",
+                "motion-safe:[&_.icon]:[transition:transform_500ms_var(--ease-in-out),opacity_250ms_var(--ease-in-out)]",
+                animating && "[&_.icon]:[transform:rotate(180deg)]",
+              )}
+              onClick={swap}
+              disabled={locked}
+              aria-label={t("conflict.swap")}
+            >
+              <SwapIcon />
+            </Button>
+            <div
+              ref={rightRef}
+              className="grid overflow-hidden py-[2px] pr-(--space-1) pl-[2px] [scrollbar-gutter:stable] [scrollbar-width:thin] [grid-area:right]"
+              role="list"
+              aria-labelledby={labelRId}
+            >
               <ModCard
-                key={c.mod_id}
-                id={c.mod_id}
-                mod={mods.find((m) => m.id === c.mod_id)}
-                hashes={c.hashes}
-                installed
+                id={pending.modId}
+                mod={target}
+                hashes={allHashes}
+                installed={false}
                 onToggle={updateFade}
               />
-            ))}
+            </div>
           </div>
-          <button
-            type="button"
-            className="btn cx-swap"
-            onClick={swap}
-            disabled={locked}
-            aria-label={t("conflict.swap")}
-          >
-            <SwapIcon />
-          </button>
-          <div ref={rightRef} className="cx-right" role="list" aria-labelledby={labelRId}>
-            <ModCard
-              id={pending.modId}
-              mod={target}
-              hashes={allHashes}
-              installed={false}
-              onToggle={updateFade}
-            />
-          </div>
-        </div>
 
-        <footer className="cx-foot">
-          <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel} disabled={locked}>
-            {t("conflict.cancel")}
-          </button>
-          <span className="spacer" />
-          <button
-            type="button"
-            className="btn cx-keep"
-            onClick={() => resolve("KeepBoth")}
-            disabled={locked}
-          >
-            {busy && !swapping ? (
-              spinner
-            ) : (
-              <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-                <path d="M10 2.5 18.5 17.5h-17Z" fill="none" stroke="currentColor" strokeWidth="2" />
-                <path d="M10 8v4.5m0 1.5v1.5" stroke="currentColor" strokeWidth="2" />
-              </svg>
-            )}
-            {t("conflict.keepBoth")}
-          </button>
-          <button type="button" className="btn-primary" onClick={swap} disabled={locked}>
-            {swapping ? spinner : <SwapIcon />}
-            <span>{t(swapping ? "conflict.swapping" : "conflict.swap")}</span>
-          </button>
-        </footer>
-          </motion.div>
-        </motion.div>
+          <DialogFooter>
+            <Button ref={cancelRef} variant="ghost" onClick={onCancel} disabled={locked}>
+              {t("conflict.cancel")}
+            </Button>
+            <span className="flex-1" />
+            <Button
+              variant="outline"
+              className="border-[oklch(0.78_0.15_65/0.3)] bg-[oklch(0.78_0.15_65/0.06)] text-warning hover:border-[oklch(0.78_0.15_65/0.5)] hover:bg-[oklch(0.78_0.15_65/0.12)]"
+              onClick={() => resolve("KeepBoth")}
+              disabled={locked}
+            >
+              {busy && !swapping ? (
+                spinner
+              ) : (
+                <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M10 2.5 18.5 17.5h-17Z" fill="none" stroke="currentColor" strokeWidth="2" />
+                  <path d="M10 8v4.5m0 1.5v1.5" stroke="currentColor" strokeWidth="2" />
+                </svg>
+              )}
+              {t("conflict.keepBoth")}
+            </Button>
+            <Button onClick={swap} disabled={locked}>
+              {swapping ? spinner : <SwapIcon />}
+              <span>{t(swapping ? "conflict.swapping" : "conflict.swap")}</span>
+            </Button>
+          </DialogFooter>
+        </>
       )}
-    </AnimatePresence>
+    </Dialog>
   );
 }

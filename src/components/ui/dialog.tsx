@@ -11,11 +11,19 @@ interface DialogProps
   /** Esc, backdrop click and Cancel; Esc and backdrop are ignored while busy. */
   onCancel: () => void;
   busy?: boolean;
+  overlayClassName?: string;
 }
 
-// Mirrors .modal-backdrop.cx-backdrop + .cx in modals.css. Content sits inside the
-// overlay so the flex centering and the framer-motion enter/exit stay as before.
-export function Dialog({ open, onCancel, busy = false, className, children, ...props }: DialogProps) {
+// Content sits inside the overlay so the flex centering and the framer-motion enter/exit stay as before.
+export function Dialog({
+  open,
+  onCancel,
+  busy = false,
+  overlayClassName,
+  className,
+  children,
+  ...props
+}: DialogProps) {
   const contentRef = useRef<HTMLDivElement>(null);
   const previousRef = useRef<HTMLElement | null>(null);
 
@@ -45,7 +53,10 @@ export function Dialog({ open, onCancel, busy = false, className, children, ...p
           <DialogPrimitive.Portal key="dialog" forceMount>
             <DialogPrimitive.Overlay asChild forceMount>
               <motion.div
-                className="fixed inset-0 z-60 flex items-center justify-center bg-(--overlay) p-(--space-4) backdrop-blur-[4px] [html:not([data-kbd])_&_:focus-visible]:outline-none"
+                className={cn(
+                  "fixed inset-0 z-60 flex items-center justify-center bg-(--overlay) p-(--space-4) backdrop-blur-[4px] [html:not([data-kbd])_&_:focus-visible]:outline-none",
+                  overlayClassName,
+                )}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
