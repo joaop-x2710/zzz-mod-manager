@@ -367,11 +367,6 @@
 
 @keyframes cx-spin { to { rotate: 1turn; } }
 
-/* Delete / reinstall dialogs reuse the conflict modal shell */
-.cx-small { width: min(28rem, 100%); }
-.cx-head-plain { grid-template-columns: minmax(0, 1fr); }
-.cx-scroll { min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-5); }
-
 .modal-error {
   margin: 0;
   padding: 0 var(--space-5) var(--space-3);
@@ -393,58 +388,9 @@
 }
 .sk-list .sk-line.short { width: 60%; }
 
-/* File checklist (profile drawer and reinstall) */
-.file-check { display: grid; gap: var(--space-3); }
-
-.file-check-all,
-.file-check-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  cursor: pointer;
-}
-
-.file-check-all {
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.file-check input[type="checkbox"] {
-  flex: none;
-  inline-size: 1rem;
-  block-size: 1rem;
-  accent-color: var(--primary);
-}
-
-.file-check input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.file-check .profile-files-list { margin: 0; padding: 0; list-style: none; }
-.file-check-row .profile-file-name { min-width: 0; flex: 1; }
-.file-check .profile-file-meta { margin-inline-start: calc(1rem + var(--space-2)); }
+/* File checklist details: overrides the shared .cx-hashes p color (unlayered, Tailwind cannot win) */
 .file-details { margin-inline-start: calc(1rem + var(--space-2)); }
 .file-details p { color: var(--muted-foreground); overflow-wrap: anywhere; white-space: pre-wrap; }
-
-.file-check-item {
-  cursor: pointer;
-  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
-}
-
-.file-check-item:has(input:disabled) { cursor: default; opacity: 0.7; }
-.file-check-item:hover:not(:has(input:disabled)) { background: var(--accent); }
-.file-check-item:has(input:checked) { background: oklch(0.951 0.21 116.3 / 0.035); }
-
-.file-check-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-3);
-}
-
-.file-check-total {
-  margin-inline-end: auto;
-  font-size: var(--text-sm);
-  color: var(--muted-foreground);
-}
 
 @media (width < 48rem) {
   .cx-body {

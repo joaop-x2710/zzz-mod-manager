@@ -1,9 +1,9 @@
-import { useId } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useRef } from "react";
 import { t } from "../i18n";
 import type { ModProfile } from "../types/ipc";
 import { FileChecklist } from "./FileChecklist";
-import { useDialog } from "./useDialog";
+import { Button } from "./ui/button";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
 interface DownloadFilesModalProps {
   /** Open while non-null. */
@@ -21,67 +21,44 @@ export function DownloadFilesModal({
   onConfirm,
   onCancel,
 }: DownloadFilesModalProps) {
-  const { panelRef, cancelRef } = useDialog(profile !== null, false, onCancel);
-  const titleId = useId();
-  const subId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
   const only = profile && profile.files.length === 1 ? profile.files[0] : null;
 
   return (
-    <AnimatePresence>
+    <Dialog
+      open={profile !== null}
+      onCancel={onCancel}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        cancelRef.current?.focus();
+      }}
+    >
       {profile && (
-        <motion.div
-          key="download-files-modal"
-          className="modal-backdrop cx-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onCancel();
-          }}
-        >
-          <motion.div
-            ref={panelRef}
-            className="cx"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            aria-describedby={subId}
-            tabIndex={-1}
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.97 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <header className="cx-head cx-head-plain">
-              <h2 className="cx-title" id={titleId}>
-                {t("download.title")}
-              </h2>
-              <p className="cx-sub" id={subId}>
-                {profile.name}
-              </p>
-            </header>
-            <div className="cx-scroll">
-              <FileChecklist
-                files={profile.files}
-                preselectedIds={only && !queuedFileIds.has(only.id) ? [only.id] : []}
-                actionLabel={(count) => t("profile.downloadSelected", { count })}
-                disabled={!modsDirExists}
-                lockedIds={queuedFileIds}
-                tagFor={(file) => (queuedFileIds.has(file.id) ? t("profile.downloading") : null)}
-                showTotal
-                onConfirm={onConfirm}
-              />
-            </div>
-            <footer className="cx-foot">
-              <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel}>
-                {t("action.cancel")}
-              </button>
-            </footer>
-          </motion.div>
-        </motion.div>
+        <>
+          <DialogHeader>
+            <DialogTitle>{t("download.title")}</DialogTitle>
+            <DialogDescription>{profile.name}</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 overflow-y-auto px-(--space-5) py-(--space-4)">
+            <FileChecklist
+              files={profile.files}
+              preselectedIds={only && !queuedFileIds.has(only.id) ? [only.id] : []}
+              actionLabel={(count) => t("profile.downloadSelected", { count })}
+              disabled={!modsDirExists}
+              lockedIds={queuedFileIds}
+              tagFor={(file) => (queuedFileIds.has(file.id) ? t("profile.downloading") : null)}
+              showTotal
+              onConfirm={onConfirm}
+            />
+          </div>
+          <DialogFooter>
+            <Button ref={cancelRef} variant="ghost" onClick={onCancel}>
+              {t("action.cancel")}
+            </Button>
+          </DialogFooter>
+        </>
       )}
-    </AnimatePresence>
+    </Dialog>
   );
 }

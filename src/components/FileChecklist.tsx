@@ -2,6 +2,10 @@ import { useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import type { GbRemoteFile } from "../types/ipc";
 import { formatBytes, formatEpochDate } from "../utils/format";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+
+const checkbox = "size-4 flex-none accent-primary";
 
 interface FileChecklistProps {
   files: GbRemoteFile[];
@@ -47,11 +51,12 @@ export function FileChecklist({
     });
 
   return (
-    <div className="file-check">
+    <div className="grid gap-(--space-3)">
       {files.length > 1 && (
-        <label className="file-check-all">
+        <label className="flex min-w-0 cursor-pointer items-center gap-(--space-2) text-(length:--text-sm) font-semibold">
           <input
             type="checkbox"
+            className={checkbox}
             checked={allOn}
             disabled={inert || selectable.length === 0}
             ref={(el) => {
@@ -62,33 +67,34 @@ export function FileChecklist({
           {t("files.selectAll")}
         </label>
       )}
-      <ul className="profile-files-list">
+      <ul className="flex flex-col overflow-hidden rounded-md border border-border bg-background">
         {files.map((file) => {
           const locked = lockedIds?.has(file.id) ?? false;
           const tag = tagFor?.(file);
           return (
             <li
               key={file.id}
-              className="profile-file-row file-check-item"
+              className="flex cursor-pointer items-center justify-between gap-(--space-3) border-b border-border px-3.5 py-3 [transition:background-color_var(--dur)_var(--ease),border-color_var(--dur)_var(--ease)] last:border-b-0 has-[input:checked]:bg-[oklch(0.951_0.21_116.3/0.035)] has-[input:disabled]:cursor-default has-[input:disabled]:opacity-70 hover:not-has-[input:disabled]:bg-accent"
               // The whole row toggles, except the checkbox itself and the details block
               onClick={(e) => {
                 if (inert || locked || (e.target as HTMLElement).closest("details, input")) return;
                 toggle(file.id, !checked.has(file.id));
               }}
             >
-              <div className="profile-file-info">
-                <div className="file-check-row">
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 cursor-pointer items-center gap-(--space-2)">
                   <input
                     type="checkbox"
+                    className={checkbox}
                     checked={!locked && checked.has(file.id)}
                     disabled={inert || locked}
                     aria-label={file.name}
                     onChange={(e) => toggle(file.id, e.target.checked)}
                   />
-                  <span className="profile-file-name">{file.name}</span>
-                  {tag && <span className="badge badge-accent">{tag}</span>}
+                  <span className="min-w-0 flex-1 font-mono text-(length:--text-sm) font-medium break-all text-foreground">{file.name}</span>
+                  {tag && <Badge variant="accent">{tag}</Badge>}
                 </div>
-                <div className="profile-file-meta tabular">
+                <div className="ms-[calc(1rem+var(--space-2))] mt-(--space-1) flex flex-wrap gap-(--space-3) text-(length:--text-xs) text-muted-foreground tabular-nums">
                   <span>{formatBytes(file.size)}</span>
                   <span>{formatEpochDate(file.date_added)}</span>
                 </div>
@@ -105,9 +111,9 @@ export function FileChecklist({
         })}
       </ul>
       {notice}
-      <div className="file-check-foot">
+      <div className="flex items-center justify-end gap-(--space-3)">
         {showTotal && (
-          <span className="file-check-total tabular" aria-live="polite">
+          <span className="me-auto text-(length:--text-sm) text-muted-foreground tabular-nums" aria-live="polite">
             {t("files.total", {
               size: formatBytes(
                 selectable.reduce((sum, f) => (checked.has(f.id) ? sum + f.size : sum), 0),
@@ -115,15 +121,13 @@ export function FileChecklist({
             })}
           </span>
         )}
-        <button
-          type="button"
-          className="btn-primary"
+        <Button
           disabled={inert || selected.length === 0}
           onClick={() => onConfirm(selected)}
         >
           {busy && <span className="cx-spin" aria-hidden="true" />}
           {actionLabel(selected.length)}
-        </button>
+        </Button>
       </div>
     </div>
   );

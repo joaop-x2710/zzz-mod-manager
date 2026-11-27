@@ -1,8 +1,8 @@
-import { useId } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useRef } from "react";
 import { t } from "../i18n";
 import type { LibraryModDto } from "../types/ipc";
-import { useDialog } from "./useDialog";
+import { Button } from "./ui/button";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
 interface DeleteModModalProps {
   mod: LibraryModDto | null;
@@ -13,62 +13,46 @@ interface DeleteModModalProps {
 }
 
 export function DeleteModModal({ mod, busy, error, onConfirm, onCancel }: DeleteModModalProps) {
-  const { panelRef, cancelRef } = useDialog(mod !== null, busy, onCancel);
-  const titleId = useId();
-  const bodyId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
   return (
-    <AnimatePresence>
+    <Dialog
+      open={mod !== null}
+      busy={busy}
+      onCancel={onCancel}
+      className="w-[min(28rem,100%)]"
+      role="alertdialog"
+      aria-busy={busy}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        cancelRef.current?.focus();
+      }}
+    >
       {mod && (
-        <motion.div
-          key="delete-modal"
-          className="modal-backdrop cx-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !busy) onCancel();
-          }}
-        >
-          <motion.div
-            ref={panelRef}
-            className="cx cx-small"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            aria-describedby={bodyId}
-            aria-busy={busy}
-            tabIndex={-1}
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.97 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        <>
+          <DialogHeader>
+            <DialogTitle>{t("delete.title", { title: mod.meta?.title || mod.display_name })}</DialogTitle>
+            <DialogDescription>{t("delete.body")}</DialogDescription>
+          </DialogHeader>
+          <p
+            className="px-(--space-5) pb-(--space-3) text-(length:--text-sm) text-destructive wrap-anywhere empty:p-0"
+            role="alert"
+            aria-live="assertive"
           >
-            <header className="cx-head cx-head-plain">
-              <h2 className="cx-title" id={titleId}>
-                {t("delete.title", { title: mod.meta?.title || mod.display_name })}
-              </h2>
-              <p className="cx-sub" id={bodyId}>
-                {t("delete.body")}
-              </p>
-            </header>
-            <p className="modal-error" role="alert" aria-live="assertive">
-              {error}
-            </p>
-            <footer className="cx-foot">
-              <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>
-                {t("action.cancel")}
-              </button>
-              <span className="spacer" />
-              <button type="button" className="btn btn-destructive" onClick={onConfirm} disabled={busy}>
-                {busy && <span className="cx-spin" aria-hidden="true" />}
-                {t(busy ? "delete.deleting" : "delete.confirm")}
-              </button>
-            </footer>
-          </motion.div>
-        </motion.div>
+            {error}
+          </p>
+          <DialogFooter>
+            <Button ref={cancelRef} variant="ghost" onClick={onCancel} disabled={busy}>
+              {t("action.cancel")}
+            </Button>
+            <span className="flex-1" />
+            <Button variant="destructive" onClick={onConfirm} disabled={busy}>
+              {busy && <span className="cx-spin" aria-hidden="true" />}
+              {t(busy ? "delete.deleting" : "delete.confirm")}
+            </Button>
+          </DialogFooter>
+        </>
       )}
-    </AnimatePresence>
+    </Dialog>
   );
 }

@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
-// Mirrors .badge / .badge-ok / .badge-warn / .badge-update in base.css: tinted fill + 1px semantic border
+// Mirrors .badge / .badge-ok / .badge-warn / .badge-update / .badge-accent in base.css: tinted fill + 1px semantic border
 const badgeVariants = cva(
   "inline-flex h-6 items-center gap-[0.3125rem] whitespace-nowrap rounded-sm border px-2 text-(length:--text-xs) font-medium leading-none",
   {
@@ -13,6 +13,7 @@ const badgeVariants = cva(
         ok: "border-[oklch(0.78_0.13_155/0.28)] bg-[oklch(0.78_0.13_155/0.11)] text-success",
         warn: "border-[oklch(0.78_0.15_65/0.28)] bg-[oklch(0.78_0.15_65/0.11)] text-warning",
         update: "border-[oklch(0.8_0.11_215/0.28)] bg-[oklch(0.8_0.11_215/0.11)] text-info",
+        accent: "border-[oklch(0.951_0.21_116.3/0.28)] bg-[oklch(0.951_0.21_116.3/0.1)] text-primary",
       },
     },
     defaultVariants: { variant: "neutral" },
