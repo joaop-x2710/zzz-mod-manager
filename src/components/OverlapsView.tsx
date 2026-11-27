@@ -4,6 +4,8 @@ import { t } from "../i18n";
 import type { LibraryModDto, OverlapGroup } from "../types/ipc";
 import { Thumb } from "./Thumb";
 import { TabIndicator } from "./ui/TabIndicator";
+import { Button } from "./ui/button";
+import { cn } from "../lib/utils";
 
 export type LibraryPane = "mods" | "overlaps";
 const PANES: LibraryPane[] = ["mods", "overlaps"];
@@ -17,6 +19,7 @@ function countLabel(count: number, oneKey: string, manyKey: string) {
 }
 
 const unique = (items: string[]) => Array.from(new Set(items));
+const introClass = "max-w-[60ch] text-(length:--text-sm) text-muted-foreground";
 
 export function LibraryTabs({
   pane,
@@ -38,7 +41,7 @@ export function LibraryTabs({
   };
 
   return (
-    <div className="lib-tabs" role="tablist" aria-label={t("library.viewsLabel")} onKeyDown={handleKey}>
+    <div className="flex gap-1 border-b border-border bg-background px-(--space-4)" role="tablist" aria-label={t("library.viewsLabel")} onKeyDown={handleKey}>
       {PANES.map((p) => {
         const label = t(p === "mods" ? "library.tabMods" : "library.tabOverlaps");
         return (
@@ -47,7 +50,7 @@ export function LibraryTabs({
             id={libTabId(p)}
             type="button"
             role="tab"
-            className="tab-btn"
+            className="relative inline-flex min-h-(--control-lg) items-center gap-(--space-2) px-3.5 text-(length:--text-md) font-medium text-muted-foreground [transition:color_var(--dur)_var(--ease)] hover:text-foreground focus-visible:-outline-offset-2 aria-selected:font-semibold aria-selected:text-foreground"
             aria-selected={pane === p}
             aria-controls={LIB_PANEL_ID}
             tabIndex={pane === p ? 0 : -1}
@@ -87,19 +90,19 @@ export function OverlapsView({ groups, mods, busyModId, onLoadFirst, onSetOk }: 
   const visible = showFine ? groups : groups.filter((g) => !g.ok);
 
   return (
-    <div className="ov-scroll">
-      <div className="ov-page">
-        <header className="ov-head">
-          <h2 className="ov-title">
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto grid w-[min(58rem,100%)] gap-(--space-4) p-(--space-5)">
+        <header className="flex flex-wrap items-center justify-between gap-(--space-3)">
+          <h2 className="text-(length:--text-lg) text-foreground">
             {groups.length === 0
               ? t("overlaps.titleNone")
               : countLabel(groups.length, "overlaps.titleOne", "overlaps.title")}
           </h2>
           {fineCount > 0 && (
-            <div className="ov-head-tools">
+            <div className="flex items-center gap-(--space-3)">
               <span className="count-pill tabular">{t("overlaps.fineCount", { count: fineCount })}</span>
-              <label className="checkbox-row">
-                <input type="checkbox" checked={showFine} onChange={(e) => setShowFine(e.target.checked)} />
+              <label className="flex min-h-(--row-sm) cursor-pointer items-center gap-(--space-3) text-(length:--text-sm)">
+                <input type="checkbox" className="size-4 cursor-pointer accent-primary" checked={showFine} onChange={(e) => setShowFine(e.target.checked)} />
                 {t("overlaps.showFine")}
               </label>
             </div>
@@ -107,18 +110,18 @@ export function OverlapsView({ groups, mods, busyModId, onLoadFirst, onSetOk }: 
         </header>
 
         {groups.length === 0 ? (
-          <p className="ov-intro">{t("overlaps.emptyBody")}</p>
+          <p className={introClass}>{t("overlaps.emptyBody")}</p>
         ) : (
           <>
-            <p className="ov-intro">{t("overlaps.intro")}</p>
+            <p className={introClass}>{t("overlaps.intro")}</p>
             <details className="cx-hashes ov-how">
               <summary>{t("overlaps.howTitle")}</summary>
-              <div className="ov-how-body">
+              <div className="grid max-w-[60ch] gap-(--space-2) py-(--space-2)">
                 <p>{t("overlaps.howBody")}</p>
                 <p>{t("overlaps.howAssumption")}</p>
               </div>
             </details>
-            <ul className="ov-list">
+            <ul className="grid gap-(--space-3)">
               {visible.map((g) => (
                 <OverlapCard
                   key={g.key}
@@ -157,14 +160,19 @@ function OverlapCard({
   const ids = group.mods.map((m) => m.id);
 
   return (
-    <li className={`ov-card${group.ok ? " is-fine" : ""}`}>
-      <div className="ov-card-head">
-        <div className="ov-card-text">
-          <h3 className="ov-card-title">{t("overlaps.cardTitle", { count: group.mods.length })}</h3>
-          <p className="ov-names mono-cell">
+    <li
+      className={cn(
+        "min-w-0 rounded-lg border border-border bg-card shadow-(--edge) [transition:opacity_var(--dur)_var(--ease)]",
+        group.ok && "opacity-60 focus-within:opacity-90 hover:opacity-90",
+      )}
+    >
+      <div className="flex items-start justify-between gap-(--space-3) border-b border-border px-(--space-4) py-(--space-3)">
+        <div className="grid min-w-0 gap-0.5">
+          <h3 className="text-(length:--text-md) text-foreground">{t("overlaps.cardTitle", { count: group.mods.length })}</h3>
+          <p className="font-mono text-(length:--text-xs) tracking-[0] text-(color:--subtle-foreground) tabular-nums wrap-anywhere">
             {names.slice(0, SHOWN_NAMES).join(", ")}
             {names.length > SHOWN_NAMES && (
-              <span className="ov-more"> {t("overlaps.more", { count: names.length - SHOWN_NAMES })}</span>
+              <span className="font-sans"> {t("overlaps.more", { count: names.length - SHOWN_NAMES })}</span>
             )}
           </p>
         </div>
@@ -183,29 +191,40 @@ function OverlapCard({
         </button>
       </div>
 
-      <ol className="ov-mods">
+      <ol className="grid gap-0.5 p-(--space-2)">
         {ranked.map((m) => {
           const mod = byId.get(m.id);
           const name = mod?.meta?.title || mod?.display_name || m.id;
           const busy = busyModId === m.id;
           return (
-            <li key={m.id} className={`ov-mod${m.wins ? " is-winner" : ""}`}>
-              <span className="ov-rank tabular">{m.rank}</span>
+            <li
+              key={m.id}
+              className={cn(
+                "grid min-h-[3.125rem] grid-cols-[1.5rem_2.75rem_minmax(0,1fr)_auto] items-center gap-(--space-3) rounded-md px-2 py-1",
+                m.wins ? "bg-[oklch(1_0_0/0.045)]" : "bg-[oklch(1_0_0/0.02)]",
+              )}
+            >
+              <span
+                className={cn(
+                  "text-center font-mono text-(length:--text-xs) font-medium tabular-nums",
+                  m.wins ? "text-foreground" : "text-(color:--subtle-foreground)",
+                )}
+              >{m.rank}</span>
               <Thumb
                 src={mod?.preview_path ? convertFileSrc(mod.preview_path) : null}
                 alt=""
-                className="ov-thumb"
+                className="w-11 rounded-sm [--thumb-ratio:4/3]"
               />
-              <span className="ov-mod-text">
-                <span className="ov-mod-name">{name}</span>
-                <span className="ov-status">
+              <span className="grid min-w-0 leading-[1.3]">
+                <span className="truncate font-medium text-foreground">{name}</span>
+                <span className={cn("text-(length:--text-xs)", m.wins ? "text-success" : "text-(color:--subtle-foreground)")}>
                   {m.wins ? t("overlaps.usedInGame") : t("overlaps.usingCopy", { rank: 1 })}
                 </span>
               </span>
               {!m.wins && (
-                <button
-                  type="button"
-                  className="action-btn btn-sm"
+                <Button
+                  variant="outline"
+                  size="sm"
                   aria-label={t("overlaps.loadFirstLabel", { name })}
                   aria-busy={busy || undefined}
                   disabled={busyModId !== null}
@@ -213,28 +232,28 @@ function OverlapCard({
                 >
                   {busy && <span className="cx-spin" aria-hidden="true" />}
                   {t("overlaps.loadFirst")}
-                </button>
+                </Button>
               )}
             </li>
           );
         })}
       </ol>
 
-      <details className="cx-hashes ov-files">
+      <details className="cx-hashes ov-files border-t border-border px-(--space-4) pt-(--space-1) pb-(--space-2)">
         <summary>
           {files.length > 0
             ? countLabel(files.length, "overlaps.filesOne", "overlaps.files")
             : countLabel(group.count, "overlaps.hashesOne", "overlaps.hashes")}
         </summary>
-        <ul className="ov-entries">
+        <ul className="grid gap-(--space-2) py-(--space-2)">
           {group.entries.map((e) => (
-            <li key={e.hash} className="ov-entry">
-              <span className="ov-hash mono-cell">{e.hash}</span>
+            <li key={e.hash} className="grid min-w-0 gap-(--space-1) rounded-sm border border-border bg-background p-(--space-2)">
+              <span className="font-mono text-(length:--text-xs) font-medium tracking-[0] text-warning tabular-nums">{e.hash}</span>
               {e.uses.map((u, i) => (
-                <div key={group.mods[i].id} className="ov-use">
-                  <span className="ov-use-rank tabular">#{group.mods[i].rank}</span>
+                <div key={group.mods[i].id} className="grid grid-cols-[2rem_minmax(0,1fr)_minmax(0,1fr)] gap-(--space-2) text-(length:--text-xs) text-muted-foreground *:min-w-0 *:wrap-anywhere">
+                  <span className="tabular-nums">#{group.mods[i].rank}</span>
                   <span className="mono-cell">{u.sections.join(", ")}</span>
-                  <span className="mono-cell ov-use-files">
+                  <span className="mono-cell text-foreground">
                     {u.files.length > 0 ? u.files.join(", ") : t("overlaps.shaderOnly")}
                   </span>
                 </div>
