@@ -11,7 +11,7 @@ import { Popover, PopoverContent, PopoverHeader, PopoverTopbarAnchor, PopoverTri
 export type AppTab = "library" | "browse" | "settings";
 
 const TABS: AppTab[] = ["library", "browse", "settings"];
-const MODES: ContentMode[] = ["show", "blur", "hide"];
+const MODES: ContentMode[] = ["show", "blur", "hide", "only"];
 
 interface HeaderBarProps {
   activeTab: AppTab;
@@ -152,7 +152,10 @@ export function HeaderBar({
               </svg>
               {t("content.filter")}
               {contentMode !== "show" && (
-                <span className="size-[0.4375rem] rounded-full bg-primary" aria-hidden="true" />
+                <span
+                  className={`size-[0.4375rem] rounded-full ${contentMode === "only" ? "bg-warning" : "bg-primary"}`}
+                  aria-hidden="true"
+                />
               )}
             </Button>
           </PopoverTrigger>
@@ -162,7 +165,7 @@ export function HeaderBar({
             <div className="grid gap-(--space-3) p-(--space-4)">
               <fieldset>
                 <legend className="sr-only">{t("content.filter")}</legend>
-                <div className="relative grid grid-cols-3 rounded-md border border-border bg-background p-[3px]">
+                <div className="relative grid grid-cols-4 rounded-md border border-border bg-background p-[3px]">
                   {MODES.map((mode) => (
                     <label
                       key={mode}
@@ -211,8 +214,14 @@ export function HeaderBar({
                   ),
                 )}
               </fieldset>
-              <p className="text-(length:--text-xs) text-(color:--subtle-foreground)">{t("content.uncheckedShown")}</p>
-              <p className="text-(length:--text-xs) text-(color:--subtle-foreground)">{t("content.alwaysShown")}</p>
+              {contentMode === "only" ? (
+                <p className="text-(length:--text-xs) text-(color:--subtle-foreground)">{t("content.onlyHint")}</p>
+              ) : (
+                <>
+                  <p className="text-(length:--text-xs) text-(color:--subtle-foreground)">{t("content.uncheckedShown")}</p>
+                  <p className="text-(length:--text-xs) text-(color:--subtle-foreground)">{t("content.alwaysShown")}</p>
+                </>
+              )}
             </div>
           </PopoverContent>
         </Popover>

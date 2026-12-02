@@ -83,7 +83,14 @@ function isSensitive(f: Filter, id: number, visibility: string): boolean {
   const codes = f.ratings.get(id);
   return !codes?.length || codes.some((c) => !f.off.has(c));
 }
-const isHidden = (f: Filter, id: number, visibility: string) => f.mode === "hide" && isSensitive(f, id, visibility);
+function isOnlyMatch(f: Filter, id: number, visibility: string): boolean {
+  if (visibility === "show") return false;
+  if (f.off.size === 0) return true;
+  const codes = f.ratings.get(id);
+  return Boolean(codes?.length && codes.some((c) => !f.off.has(c)));
+}
+const isHidden = (f: Filter, id: number, visibility: string) =>
+  f.mode === "hide" ? isSensitive(f, id, visibility) : f.mode === "only" ? !isOnlyMatch(f, id, visibility) : false;
 const isBlurred = (f: Filter, id: number, visibility: string) =>
   f.mode === "blur" && isSensitive(f, id, visibility) && !f.revealed.has(id);
 const ratedIds = (mods: ModSummary[]) => mods.filter((m) => m.visibility !== "show" && m.has_content_ratings).map((m) => m.id);
@@ -234,6 +241,8 @@ interface Feed {
 }
 const EMPTY_FEED: Feed = { items: [], lastBatch: [], done: false, loading: false, error: null };
 
+const MAX_FILTER_AUTO_PAGES = 5;
+
 // Paged GameBanana feed. Resets when `key` changes; answers from an older key are dropped.
 function useFeed(
   key: string,
@@ -241,7 +250,7 @@ function useFeed(
   getPerPage: () => number,
   filter: Filter,
 ) {
-  const hiding = filter.mode === "hide";
+  const filtering = filter.mode === "hide" || filter.mode === "only";
   const filterRef = useRef(filter);
   filterRef.current = filter;
   const [feed, setFeed] = useState<Feed>(EMPTY_FEED);
@@ -250,6 +259,7 @@ function useFeed(
   const pageRef = useRef(0);
   // perPage is fixed per feed: pages are page x perPage, a resize mid-scroll would skip mods.
   const perPageRef = useRef(12);
+  const autoPagesRef = useRef(0);
   const fetchRef = useRef(fetchPage);
   fetchRef.current = fetchPage;
   const perPageFn = useRef(getPerPage);
@@ -292,6 +302,7 @@ function useFeed(
     busyRef.current = false;
     pageRef.current = 0;
     targetRef.current = 0;
+    autoPagesRef.current = 0;
     setFeed(EMPTY_FEED);
     loadNext();
   }, [key, loadNext]);
@@ -299,7 +310,7 @@ function useFeed(
   // Hide mode: most pages are mostly sensitive, so keep fetching until the user's request
   // (initial load or one Load more) has added about perPage visible mods.
   const shown = (items: ModSummary[]) =>
-    items.filter((m) => !isSensitive(filterRef.current, m.id, m.visibility)).length;
+    items.filter((m) => !isHidden(filterRef.current, m.id, m.visibility)).length;
   const itemsRef = useRef<ModSummary[]>([]);
   itemsRef.current = feed.items;
   const targetRef = useRef(0);
@@ -308,18 +319,22 @@ function useFeed(
   // Counts never delay the listing: not while a page loads, and not for cards Hide is still deciding on.
   useEffect(() => {
     if (feed.loading) return;
-    const visible = feed.items.filter((m) => !isHidden(filter, m.id, m.visibility) && !(hiding && filter.waiting(m.id)));
+    const visible = feed.items.filter((m) => !isHidden(filter, m.id, m.visibility) && !(filtering && filter.waiting(m.id)));
     filter.wantDownloads(visible.map((m) => m.id));
-  }, [feed.items, feed.loading, filter, hiding]);
+  }, [feed.items, feed.loading, filter, filtering]);
   useEffect(() => {
-    if (!hiding || feed.loading || feed.done || feed.error || feed.lastBatch.length === 0) return;
+    if (!filtering || feed.loading || feed.done || feed.error || feed.lastBatch.length === 0) return;
     // Pending ratings count as hidden; paging on while they load would pull pages nobody sees.
     if (feed.items.some((m) => filter.waiting(m.id))) return;
-    if (shown(feed.items) < Math.max(targetRef.current, perPageRef.current)) loadNext();
-  }, [feed, hiding, filter, loadNext]);
+    if (shown(feed.items) < Math.max(targetRef.current, perPageRef.current) && autoPagesRef.current < MAX_FILTER_AUTO_PAGES) {
+      autoPagesRef.current += 1;
+      loadNext();
+    }
+  }, [feed, filtering, filter, loadNext]);
 
   const loadMore = useCallback(() => {
     targetRef.current = shown(itemsRef.current) + perPageRef.current;
+    autoPagesRef.current = 0;
     loadNext();
   }, [loadNext]);
 
@@ -830,13 +845,14 @@ function Home({
   const heroes = visible.slice(0, 2);
   const rail = visible.slice(2, 12);
   const heroKey = heroes.map((h) => h.id).join(",");
-  const trendPending = filter.mode === "hide" && (trending ?? []).some((x) => filter.waiting(x.id));
+  const filtering = filter.mode === "hide" || filter.mode === "only";
+  const trendPending = filtering && (trending ?? []).some((x) => filter.waiting(x.id));
 
   // Hide can leave fewer than 12 visible tiles: keep pulling featured pages (max 5) until 12 show.
   useEffect(() => {
     if (!trending || visible.length >= 12 || feat.done || feat.page >= 5 || featBusyRef.current) return;
     // Pending ratings count as hidden; read live because the ids above go in flight in this same commit.
-    if (filter.mode === "hide" && trending.some((x) => filter.waiting(x.id))) return;
+    if (filtering && trending.some((x) => filter.waiting(x.id))) return;
     featBusyRef.current = true;
     const page = feat.page + 1;
     void gbListFeatured(page, 20)
@@ -851,7 +867,7 @@ function Home({
         });
         setFeat({ page, done: !res || res.is_completed || res.records.length === 0 });
       });
-  }, [trending, visible.length, trendPending, feat, filter.mode, filter.waiting]);
+  }, [trending, visible.length, trendPending, feat, filtering, filter.waiting]);
 
   // Descriptions only come from the profile; fetch just the two heroes. Failure leaves them off.
   const askedRef = useRef(new Set<number>());
@@ -877,7 +893,7 @@ function Home({
   const liked = feed.items.filter((m) => !isHidden(filter, m.id, m.visibility));
   // Trending tiles (TopSubs carry no count) follow the feed's rule; waiting on feed.loading lets both share one request.
   const shownKey = [...heroes, ...rail]
-    .filter((x) => !(filter.mode === "hide" && filter.waiting(x.id)))
+    .filter((x) => !(filtering && filter.waiting(x.id)))
     .map((x) => x.id)
     .join(",");
   useEffect(() => {
@@ -932,6 +948,9 @@ function Home({
               ))}
             </div>
             {rail.length > 0 && <Rail tiles={rail} filter={filter} downloads={downloads} statusOf={statusOf} onOpen={onOpen} />}
+            {filter.mode === "only" && visible.length === 0 && !trendPending && (feat.done || feat.page >= 5) && (
+              <p className={emptyCopy}>{t("browse.emptyNsfw")}</p>
+            )}
           </>
         )}
       </section>
@@ -1158,7 +1177,8 @@ function Listing({
   );
   const visible = feed.items.filter((m) => !isHidden(filter, m.id, m.visibility));
   // Hide: no "empty" while the ratings that could reveal mods are still loading.
-  const waiting = filter.mode === "hide" && feed.items.some((m) => filter.waiting(m.id));
+  const filtering = filter.mode === "hide" || filter.mode === "only";
+  const waiting = filtering && feed.items.some((m) => filter.waiting(m.id));
 
   // Skeletons on a fresh list match the last persisted card count, so a reload does not jump.
   const lastCountRef = useRef(loadBrowseListShape().count);
@@ -1177,7 +1197,7 @@ function Listing({
   useEffect(() => {
     const el = sentinelRef.current;
     // Read live: the ids of a page that just landed go in flight in an effect after this render.
-    const pending = filter.mode === "hide" && feed.items.some((m) => filter.waiting(m.id));
+    const pending = filtering && feed.items.some((m) => filter.waiting(m.id));
     if (!el || loading || done || error || pending) return;
     const io = new IntersectionObserver((entries) => entries[0].isIntersecting && loadNext(), {
       root: scrollRef.current,
@@ -1185,7 +1205,7 @@ function Listing({
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [loading, done, error, filter, loadNext, scrollRef, feed.items]);
+  }, [loading, done, error, filter, filtering, loadNext, scrollRef, feed.items]);
 
   const empty = done && !error && !waiting && visible.length === 0;
 
@@ -1231,6 +1251,13 @@ function Listing({
               <p className={emptyCopy}>{t("browse.emptySearch", { term: search })}</p>
               <Button variant="outline" onClick={onClearSearch}>
                 {t("browse.clearSearch")}
+              </Button>
+            </>
+          ) : filter.mode === "only" ? (
+            <>
+              <p className={emptyCopy}>{t("browse.emptyNsfw")}</p>
+              <Button variant="outline" onClick={onShowAll}>
+                {t("browse.showAll")}
               </Button>
             </>
           ) : (
