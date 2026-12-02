@@ -94,7 +94,13 @@ export function SettingsView({
               onClick={onInstallXxmi}
               disabled={installingXxmi}
             >
-              {installingXxmi ? t("zzmi.installingBtn") : t("settings.installXxmi")}
+              {settings.xxmi_exe
+                ? installingXxmi
+                  ? t("zzmi.repairingBtn")
+                  : t("settings.repairXxmi")
+                : installingXxmi
+                  ? t("zzmi.installingBtn")
+                  : t("settings.installXxmi")}
             </Button>
             <button
               type="button"

@@ -318,6 +318,61 @@ pub fn detect_xxmi(
     first_without_zzmi.unwrap_or_else(XxmiDetection::not_found)
 }
 
+#[cfg(windows)]
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ShellExecuteW(
+        hwnd: *mut std::ffi::c_void,
+        lp_operation: *const u16,
+        lp_file: *const u16,
+        lp_parameters: *const u16,
+        lp_directory: *const u16,
+        n_show_cmd: i32,
+    ) -> isize;
+}
+
+#[cfg(windows)]
+fn to_wide_null(s: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+fn launch_elevated_windows(
+    exe: &Path,
+    params: &str,
+    dir: Option<&Path>,
+) -> Result<(), String> {
+    use std::ffi::OsStr;
+
+    let verb = to_wide_null(OsStr::new("runas"));
+    let file = to_wide_null(exe.as_os_str());
+    let parameters = to_wide_null(OsStr::new(params));
+    let directory = dir.map(|p| to_wide_null(p.as_os_str()));
+    let dir_ptr = directory.as_ref().map_or(std::ptr::null(), Vec::as_ptr);
+
+    let res = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            parameters.as_ptr(),
+            dir_ptr,
+            1,
+        )
+    };
+
+    if res > 32 {
+        Ok(())
+    } else if res == 5 || std::io::Error::last_os_error().raw_os_error() == Some(1223) {
+        Err("Launch cancelled (administrator permission required).".to_string())
+    } else {
+        Err(format!(
+            "Failed to launch XXMI Launcher with elevation (code {res})."
+        ))
+    }
+}
+
 pub fn launch_game(xxmi_exe: &Path) -> Result<(), String> {
     if !xxmi_exe.is_file() {
         return Err(format!(
@@ -325,14 +380,20 @@ pub fn launch_game(xxmi_exe: &Path) -> Result<(), String> {
             xxmi_exe.display()
         ));
     }
+    let parent = xxmi_exe.parent().filter(|p| !p.as_os_str().is_empty());
     let mut cmd = Command::new(xxmi_exe);
     cmd.args(["--nogui", "--xxmi", "ZZMI"]);
-    if let Some(parent) = xxmi_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
-        cmd.current_dir(parent);
+    if let Some(dir) = parent {
+        cmd.current_dir(dir);
     }
-    cmd.spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Failed to launch XXMI Launcher: {e}"))
+    match cmd.spawn() {
+        Ok(_) => Ok(()),
+        #[cfg(windows)]
+        Err(e) if e.raw_os_error() == Some(740) => {
+            launch_elevated_windows(xxmi_exe, "--nogui --xxmi ZZMI", parent)
+        }
+        Err(e) => Err(format!("Failed to launch XXMI Launcher: {e}")),
+    }
 }
 
 pub(crate) fn installer_host_allowed(url: &Url) -> bool {
@@ -665,5 +726,28 @@ mod tests {
             let url = Url::parse(bad).expect("valid url");
             assert!(!installer_host_allowed(&url), "expected rejected: {bad}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn to_wide_null_terminates_with_zero() {
+        use std::ffi::OsStr;
+
+        let ascii = to_wide_null(OsStr::new("runas"));
+        assert_eq!(ascii.last(), Some(&0));
+        assert_eq!(
+            &ascii[..ascii.len() - 1],
+            "runas".encode_utf16().collect::<Vec<_>>().as_slice()
+        );
+
+        let unicode = to_wide_null(OsStr::new("C:\\Jogos\\ZZZ\\ação.exe"));
+        assert_eq!(unicode.last(), Some(&0));
+        assert_eq!(
+            &unicode[..unicode.len() - 1],
+            "C:\\Jogos\\ZZZ\\ação.exe"
+                .encode_utf16()
+                .collect::<Vec<_>>()
+                .as_slice()
+        );
     }
 }
