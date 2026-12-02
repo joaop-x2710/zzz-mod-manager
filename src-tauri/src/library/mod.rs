@@ -428,14 +428,16 @@ pub(crate) fn build_mod_entry(mod_dir: &Path, id: String, group: Option<String>)
     let preview_path = discover_preview(mod_dir, meta.as_ref());
     let preview_paths = discover_preview_paths(mod_dir, preview_path.as_ref());
 
-    let character = meta
+    let raw_character = meta
         .as_ref()
         .and_then(|m| m.character.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| character::infer_character(mod_dir));
-    let character_id = meta.as_ref().and_then(|m| m.character_id);
+    let raw_character_id = meta.as_ref().and_then(|m| m.character_id);
+    let (character, character_id) =
+        character::canonicalize_character(&raw_character, raw_character_id);
 
     ModEntry {
         id,

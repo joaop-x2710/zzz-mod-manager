@@ -496,13 +496,27 @@ fn build_meta_from_profile(
     file: &GbRemoteFile,
     installed_at: i64,
 ) -> ZmmMeta {
+    let (character, character_id) = match profile.category_name.as_deref() {
+        Some(name) => {
+            let (c, cid) = library::character::canonicalize_character(name, profile.category_id);
+            (Some(c), cid)
+        }
+        None => {
+            let (c, cid) = library::character::canonicalize_character("", profile.category_id);
+            if c.is_empty() {
+                (None, cid)
+            } else {
+                (Some(c), cid)
+            }
+        }
+    };
     ZmmMeta {
         v: 1,
         gb_id: Some(profile.id),
         file_id: Some(file.id),
         file_name: Some(file.name.clone()),
-        character: profile.category_name.clone(),
-        character_id: profile.category_id,
+        character,
+        character_id,
         installed_at: Some(installed_at),
         source_mdate: Some(profile.date_modified.max(file.date_added)),
         title: Some(profile.name.clone()),
@@ -822,6 +836,9 @@ pub async fn assign_character(
     let mods_dir = resolve_mods_dir(&state)?;
     let conflicts = Arc::clone(&state.conflicts);
     let remote_dates = Arc::clone(&state.remote_dates);
+
+    let (character, character_id) =
+        library::character::canonicalize_character(&character, character_id);
 
     let dto = tokio::task::spawn_blocking(move || {
         let entry = library::assign_character(&mods_dir, &id, &character, character_id)

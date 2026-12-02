@@ -819,6 +819,15 @@ export const ZZZ_CHARACTER_ART: Record<string, ZzzCharacterArt> = {
     "accent": "#e8e7ea",
     "element": "Fire",
     "rarity": 4
+  },
+  "sunbringer": {
+    "name": "Sunbringer",
+    "code": "Sunbringer",
+    "image": "https://enka.network/ui/zzz/IconRole1601.png",
+    "circleIcon": "https://enka.network/ui/zzz/IconRoleCircle1601.png",
+    "accent": "#e8e7ea",
+    "element": null,
+    "rarity": 4
   }
 };
 
@@ -891,6 +900,13 @@ const ALIASES: Record<string, string> = {
   "orphie": "orphie",
   "belle": "belle",
   "wise": "wise",
+  "sunbringer": "sunbringer",
+  "eldreda": "sunbringer",
+  "eldreda sunbringer": "sunbringer",
+  "lindverne": "sunbringer",
+  "lindverne sunbringer": "sunbringer",
+  "dracaene": "sunbringer",
+  "dracaene sunbringer": "sunbringer",
 };
 
 export function findZzzCharacterArt(rawName: string): ZzzCharacterArt | null {

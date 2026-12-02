@@ -219,11 +219,43 @@ const CHARACTER_RULES: &[CharacterRule] = &[
         word_aliases: &["magus"],
     },
     CharacterRule {
+        canonical: "Sunbringer",
+        full_aliases: &[
+            "sunbringer",
+            "eldredasunbringer",
+            "lindvernesunbringer",
+            "dracaenesunbringer",
+        ],
+        word_aliases: &["eldreda", "lindverne", "dracaene"],
+    },
+    CharacterRule {
         canonical: "Bangboo",
         full_aliases: &["bangboo"],
         word_aliases: &[],
     },
 ];
+
+pub const SUNBRINGER_CATEGORY_ID: u32 = 52084;
+
+pub fn canonicalize_character(name: &str, id: Option<u32>) -> (String, Option<u32>) {
+    if id.is_some_and(|v| matches!(v, 52084 | 52085 | 52086 | 52087)) {
+        return ("Sunbringer".to_string(), Some(SUNBRINGER_CATEGORY_ID));
+    }
+    let stripped = normalize_stripped(name);
+    if matches!(
+        stripped.as_str(),
+        "sunbringer"
+            | "eldredasunbringer"
+            | "lindvernesunbringer"
+            | "dracaenesunbringer"
+            | "eldreda"
+            | "lindverne"
+            | "dracaene"
+    ) {
+        return ("Sunbringer".to_string(), Some(SUNBRINGER_CATEGORY_ID));
+    }
+    (name.to_string(), id)
+}
 
 /// Strip leading `DISABLED_` / `DISABLED ` / `DISABLED` (case-insensitive) when followed by more text.
 pub(crate) fn strip_disabled_for_match(name: &str) -> &str {
@@ -380,6 +412,10 @@ mod tests {
             ("Cool_Ben_Outfit", "body.ini", "Ben Bigger"),
             ("Soldier0Anby_Alt", "anby.ini", "Anby Demara"),
             ("Ju_Fufu_Spring", "mod.ini", "Ju Fufu"),
+            ("Sunbringer_Default", "mod.ini", "Sunbringer"),
+            ("Eldreda_Coat_Mod", "mod.ini", "Sunbringer"),
+            ("Lindverne_Alt", "mod.ini", "Sunbringer"),
+            ("Dracaene_Skin", "mod.ini", "Sunbringer"),
             ("Benevolent_Shader_Pack", "benevolent.ini", "Unsorted"),
             ("Otherwise_Seeded_UI", "seeded.ini", "Unsorted"),
             ("Random_Texture_Pack", "diffuse.ini", "Unsorted"),
@@ -395,5 +431,33 @@ mod tests {
                 "failed for folder={folder}, ini={ini_name}"
             );
         }
+    }
+
+    #[test]
+    fn canonicalize_character_unifies_sunbringer_variants() {
+        assert_eq!(
+            canonicalize_character("Eldreda Sunbringer", Some(52085)),
+            ("Sunbringer".to_string(), Some(52084))
+        );
+        assert_eq!(
+            canonicalize_character("Lindverne Sunbringer", Some(52086)),
+            ("Sunbringer".to_string(), Some(52084))
+        );
+        assert_eq!(
+            canonicalize_character("Dracaene Sunbringer", Some(52087)),
+            ("Sunbringer".to_string(), Some(52084))
+        );
+        assert_eq!(
+            canonicalize_character("Eldreda Sunbringer", None),
+            ("Sunbringer".to_string(), Some(52084))
+        );
+        assert_eq!(
+            canonicalize_character("", Some(52085)),
+            ("Sunbringer".to_string(), Some(52084))
+        );
+        assert_eq!(
+            canonicalize_character("Ellen Joe", Some(30310)),
+            ("Ellen Joe".to_string(), Some(30310))
+        );
     }
 }
