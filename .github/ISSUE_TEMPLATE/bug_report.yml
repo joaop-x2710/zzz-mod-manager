@@ -1,0 +1,35 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App version
+      placeholder: "0.4.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: input
+    id: xxmi
+    attributes:
+      label: XXMI Launcher and ZZMI version
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Contents of zmm.log from the app data folder, if the problem involves downloads, imports or ShaderFixes.
+      render: text
