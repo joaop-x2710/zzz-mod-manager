@@ -1,6 +1,8 @@
 {
   "name": "zzz-mod-manager",
   "private": true,
+  "license": "GPL-3.0-only",
+  "repository": "github:joaop-x2710/zzz-mod-manager",
   "version": "0.4.0",
   "type": "module",
   "scripts": {

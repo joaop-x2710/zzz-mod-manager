@@ -13,7 +13,11 @@ use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 pub use types::*;
 
-const USER_AGENT: &str = "zzz-mod-manager/0.1.0 (+https://github.com/joaop-x2710/zzz-mod-manager)";
+const USER_AGENT: &str = concat!(
+    "zzz-mod-manager/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/joaop-x2710/zzz-mod-manager)"
+);
 const API_V11_BASE: &str = "https://gamebanana.com/apiv11";
 const CORE_ITEM_DATA_URL: &str = "https://api.gamebanana.com/Core/Item/Data";
 
