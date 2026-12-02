@@ -5,6 +5,7 @@ pub mod gamebanana;
 pub mod ini;
 pub mod library;
 pub mod updates;
+pub mod xxmi;
 
 use tauri::{Emitter, Manager};
 
@@ -67,6 +68,10 @@ pub fn run() {
             commands::set_mod_keybind,
             commands::open_mod_folder,
             commands::check_updates_now,
+            commands::detect_zzmi,
+            commands::set_zzmi_folder,
+            commands::install_xxmi,
+            commands::launch_game,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

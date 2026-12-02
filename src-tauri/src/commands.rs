@@ -40,14 +40,18 @@ pub struct Settings {
     pub download_mode: download::Mode,
     #[serde(default)]
     pub conflict_policy_remembered: Option<ConflictPolicy>,
+    #[serde(default)]
+    pub xxmi_exe: Option<PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
+        let det = crate::xxmi::detect_xxmi(None, None);
         Self {
-            mods_dir: library::default_mods_dir(),
+            mods_dir: det.mods_dir.or_else(library::default_mods_dir),
             download_mode: download::Mode::Automatic,
             conflict_policy_remembered: None,
+            xxmi_exe: det.xxmi_exe,
         }
     }
 }
@@ -124,6 +128,10 @@ impl SettingsStore {
     }
 
     pub fn to_dto(&self) -> SettingsDto {
+        let det = crate::xxmi::detect_xxmi(
+            self.settings.mods_dir.as_deref(),
+            self.settings.xxmi_exe.as_deref(),
+        );
         SettingsDto {
             mods_dir: self
                 .settings
@@ -134,6 +142,13 @@ impl SettingsStore {
             download_mode: self.settings.download_mode,
             conflict_policy_remembered: self.settings.conflict_policy_remembered,
             settings_corrupt: self.corrupt,
+            xxmi_exe: self
+                .settings
+                .xxmi_exe
+                .as_ref()
+                .or(det.xxmi_exe.as_ref())
+                .map(|p| p.to_string_lossy().into_owned()),
+            zzmi_status: det.status,
         }
     }
 }
@@ -145,6 +160,8 @@ pub struct SettingsDto {
     pub download_mode: download::Mode,
     pub conflict_policy_remembered: Option<ConflictPolicy>,
     pub settings_corrupt: bool,
+    pub xxmi_exe: Option<String>,
+    pub zzmi_status: crate::xxmi::ZzmiStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1424,6 +1441,107 @@ pub async fn open_mod_folder(
 #[tauri::command]
 pub async fn check_updates_now(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     updates::refresh_updates_for_state(&state, true).await
+}
+
+#[tauri::command]
+pub fn detect_zzmi(state: State<'_, AppState>, app: AppHandle) -> Result<SettingsDto, String> {
+    let (dto, mods_dir_changed) = {
+        let mut store = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        let det = crate::xxmi::detect_xxmi(
+            store.settings.mods_dir.as_deref(),
+            store.settings.xxmi_exe.as_deref(),
+        );
+        let mut changed = false;
+        let mut mods_dir_changed = false;
+        if det.mods_dir.is_some()
+            && !store.settings.mods_dir.as_deref().is_some_and(Path::is_dir)
+        {
+            store.settings.mods_dir = det.mods_dir;
+            changed = true;
+            mods_dir_changed = true;
+        }
+        if det.xxmi_exe.is_some()
+            && !store
+                .settings
+                .xxmi_exe
+                .as_deref()
+                .is_some_and(Path::is_file)
+        {
+            store.settings.xxmi_exe = det.xxmi_exe;
+            changed = true;
+        }
+        if changed && !store.corrupt {
+            store.save()?;
+        }
+        (store.to_dto(), mods_dir_changed)
+    };
+
+    if mods_dir_changed {
+        let _ = app.emit("library://changed", ());
+    }
+    Ok(dto)
+}
+
+#[tauri::command]
+pub fn set_zzmi_folder(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    path: String,
+) -> Result<SettingsDto, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Folder path cannot be empty".to_string());
+    }
+    let det = crate::xxmi::resolve_picked_folder(Path::new(trimmed))?;
+
+    let dto = {
+        let mut store = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        if det.mods_dir.is_some() {
+            store.settings.mods_dir = det.mods_dir;
+        }
+        if det.xxmi_exe.is_some() {
+            store.settings.xxmi_exe = det.xxmi_exe;
+        }
+        store.save()?;
+        store.to_dto()
+    };
+
+    let _ = app.emit("library://changed", ());
+    Ok(dto)
+}
+
+#[tauri::command]
+pub async fn install_xxmi(app: AppHandle) -> Result<String, String> {
+    crate::xxmi::install_xxmi(&app).await
+}
+
+#[tauri::command]
+pub fn launch_game(state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
+    let (mods_dir, xxmi_exe) = {
+        let store = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        (store.settings.mods_dir.clone(), store.settings.xxmi_exe.clone())
+    };
+    let exe = xxmi_exe
+        .filter(|p| p.is_file())
+        .or_else(|| crate::xxmi::detect_xxmi(mods_dir.as_deref(), None).xxmi_exe)
+        .or_else(|| crate::xxmi::detect_xxmi(None, None).xxmi_exe)
+        .ok_or_else(|| {
+            "XXMI Launcher executable not found. Install XXMI or choose your XXMI folder."
+                .to_string()
+        })?;
+    if let Some(dir) = mods_dir.filter(|p| p.is_dir()) {
+        spawn_shaderfixes_sync(app, dir);
+    }
+    crate::xxmi::launch_game(&exe)
 }
 
 #[cfg(test)]
