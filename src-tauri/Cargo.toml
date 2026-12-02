@@ -1,6 +1,6 @@
 [package]
 name = "zzz-mod-manager"
-version = "0.4.0"
+version = "0.5.0"
 description = "Mod manager for Zenless Zone Zero (XXMI/ZZMI) with a GameBanana browser"
 authors = ["joaop-x2710"]
 license = "GPL-3.0-only"
