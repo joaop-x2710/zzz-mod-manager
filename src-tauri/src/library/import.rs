@@ -12,10 +12,11 @@ use crate::library::{
 };
 use sevenz_rust::{Password, SevenZReader};
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::{Component, Path, PathBuf};
-use unrar::Archive as RarArchive;
+use std::process::{Command, Output};
 use zip::ZipArchive;
 
 /// RAII guard that removes a staging directory unless defused after rename.
@@ -234,62 +235,175 @@ fn extract_7z(src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> {
     Ok(())
 }
 
-fn extract_rar(src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> {
-    // Pass 1: list and validate all entry names before extracting anything.
+fn bsdtar_path() -> Result<PathBuf, LibraryError> {
+    #[cfg(windows)]
     {
-        let listing = RarArchive::new(src_path)
-            .open_for_listing()
-            .map_err(|e| LibraryError::Archive(e.to_string()))?;
-        for header_res in listing {
-            let header = header_res.map_err(|e| LibraryError::Archive(e.to_string()))?;
-            let raw = header.filename.to_string_lossy();
-            validate_archive_entry_path(&raw)?;
-        }
-    }
-
-    // Pass 2: extract entries to validated paths inside staging_dir.
-    let mut archive = RarArchive::new(src_path)
-        .open_for_processing()
-        .map_err(|e| LibraryError::Archive(e.to_string()))?;
-
-    while let Some(header) = archive
-        .read_header()
-        .map_err(|e| LibraryError::Archive(e.to_string()))?
-    {
-        let (raw_name, rel) = {
-            let raw = header.entry().filename.to_string_lossy().into_owned();
-            let rel = validate_archive_entry_path(&raw)?;
-            (raw, rel)
-        };
-        if rel.as_os_str().is_empty() {
-            archive = header
-                .skip()
-                .map_err(|e| LibraryError::Archive(e.to_string()))?;
-            continue;
-        }
-        let out_path = staging_dir.join(&rel);
-        if header.entry().is_directory() {
-            fs::create_dir_all(&out_path)?;
-            archive = header
-                .skip()
-                .map_err(|e| LibraryError::Archive(e.to_string()))?;
+        let root = std::env::var_os("SystemRoot").ok_or(LibraryError::BsdtarMissing)?;
+        let tar = PathBuf::from(root).join("System32").join("tar.exe");
+        if tar.is_file() {
+            Ok(tar)
         } else {
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            archive = header
-                .extract_to(&out_path)
-                .map_err(|e| LibraryError::Archive(e.to_string()))?;
-            let meta = fs::symlink_metadata(&out_path)?;
-            if meta.file_type().is_symlink() {
-                let _ = fs::remove_file(&out_path);
-                let _ = fs::remove_dir(&out_path);
-                return Err(LibraryError::PathTraversal(raw_name));
-            }
+            Err(LibraryError::BsdtarMissing)
         }
     }
+    #[cfg(not(windows))]
+    {
+        Ok(PathBuf::from("bsdtar"))
+    }
+}
 
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+
+fn sevenzip_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        ["ProgramFiles", "ProgramFiles(x86)"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(|root| PathBuf::from(root).join("7-Zip").join("7z.exe"))
+            .find(|p| p.is_file())
+            .or_else(|| find_in_path("7z.exe"))
+    }
+    #[cfg(not(windows))]
+    {
+        ["7zz", "7z", "7za"].into_iter().find_map(find_in_path)
+    }
+}
+
+fn run_archiver(program: &Path, args: &[&OsStr]) -> Result<Output, LibraryError> {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output()?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let line = stderr
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("archive tool failed");
+        return Err(LibraryError::Archive(line.to_string()));
+    }
+    Ok(out)
+}
+
+fn run_bsdtar(args: &[&OsStr]) -> Result<Output, LibraryError> {
+    run_archiver(&bsdtar_path()?, args).map_err(|e| match e {
+        LibraryError::Io(io_err) if io_err.kind() == io::ErrorKind::NotFound => {
+            LibraryError::BsdtarMissing
+        }
+        other => other,
+    })
+}
+
+fn find_symlink(dir: &Path) -> Result<Option<PathBuf>, LibraryError> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Ok(Some(entry.path()));
+        }
+        if file_type.is_dir()
+            && let Some(link) = find_symlink(&entry.path())?
+        {
+            return Ok(Some(link));
+        }
+    }
+    Ok(None)
+}
+
+fn reject_symlinks(staging_dir: &Path) -> Result<(), LibraryError> {
+    if let Some(link) = find_symlink(staging_dir)? {
+        let name = link
+            .strip_prefix(staging_dir)
+            .unwrap_or(&link)
+            .display()
+            .to_string();
+        let _ = fs::remove_dir_all(staging_dir);
+        return Err(LibraryError::PathTraversal(name));
+    }
     Ok(())
+}
+
+fn extract_rar_bsdtar(src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> {
+    let listing = run_bsdtar(&[OsStr::new("-tf"), src_path.as_os_str()])?;
+    for name in String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+    {
+        validate_archive_entry_path(name)?;
+    }
+
+    run_bsdtar(&[
+        OsStr::new("-xf"),
+        src_path.as_os_str(),
+        OsStr::new("-C"),
+        staging_dir.as_os_str(),
+    ])?;
+
+    reject_symlinks(staging_dir)
+}
+
+fn extract_rar_7z(sevenzip: &Path, src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> {
+    let listing = run_archiver(
+        sevenzip,
+        &[
+            OsStr::new("l"),
+            OsStr::new("-slt"),
+            OsStr::new("-ba"),
+            OsStr::new("-sccUTF-8"),
+            src_path.as_os_str(),
+        ],
+    )?;
+    for name in String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .filter_map(|l| l.strip_prefix("Path = "))
+    {
+        validate_archive_entry_path(name)?;
+    }
+
+    let mut out_dir = OsString::from("-o");
+    out_dir.push(staging_dir);
+    run_archiver(
+        sevenzip,
+        &[
+            OsStr::new("x"),
+            OsStr::new("-y"),
+            &out_dir,
+            OsStr::new("-scsUTF-8"),
+            src_path.as_os_str(),
+        ],
+    )?;
+
+    reject_symlinks(staging_dir)
+}
+
+fn extract_rar(src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> {
+    match extract_rar_bsdtar(src_path, staging_dir) {
+        Err(err @ (LibraryError::Archive(_) | LibraryError::BsdtarMissing)) => {
+            let Some(sevenzip) = sevenzip_path() else {
+                return Err(match err {
+                    LibraryError::Archive(msg) => LibraryError::Archive(format!(
+                        "{msg}. This RAR may need 7-Zip installed (for example, file names outside the Windows code page)"
+                    )),
+                    other => other,
+                });
+            };
+            fs::remove_dir_all(staging_dir)?;
+            fs::create_dir(staging_dir)?;
+            extract_rar_7z(&sevenzip, src_path, staging_dir)
+        }
+        result => result,
+    }
 }
 
 fn extract_to_staging(src_path: &Path, staging_dir: &Path) -> Result<(), LibraryError> {
@@ -1034,5 +1148,101 @@ mod tests {
         let err = import_archive_or_dir(&mods_dir, &zip_path, None, None)
             .expect_err("must reject unix symlink entry");
         assert!(matches!(err, LibraryError::PathTraversal(_)));
+    }
+
+    fn bsdtar_available() -> bool {
+        bsdtar_path().is_ok_and(|p| Command::new(p).arg("--version").output().is_ok())
+    }
+
+    fn rar_fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    fn assert_rar_imports(fixture: &str) {
+        if !bsdtar_available() {
+            return;
+        }
+        let tmp = TempDir::new().expect("temp dir");
+        let mods_dir = tmp.path().join("Mods");
+        let entry = import_archive_or_dir(&mods_dir, &rar_fixture(fixture), None, None)
+            .expect("import rar");
+        assert_eq!(
+            fs::read_to_string(entry.path.join("mod.ini")).expect("read mod.ini"),
+            "[Constants]\nglobal persist $var = 1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(entry.path.join("readme.txt")).expect("read readme"),
+            "hello from rar\n"
+        );
+    }
+
+    #[test]
+    fn rar4_imports_via_bsdtar() {
+        assert_rar_imports("sample_rar4.rar");
+    }
+
+    #[test]
+    fn rar5_imports_via_bsdtar() {
+        assert_rar_imports("sample_rar5.rar");
+    }
+
+    #[test]
+    fn rar5_with_cjk_name_falls_back_to_7zip() {
+        if !bsdtar_available() {
+            return;
+        }
+        let tmp = TempDir::new().expect("temp dir");
+        let mods_dir = tmp.path().join("Mods");
+        let result =
+            import_archive_or_dir(&mods_dir, &rar_fixture("sample_rar5_cjk.rar"), None, None);
+        match (result, sevenzip_path()) {
+            (Ok(entry), _) => assert_eq!(
+                fs::read_to_string(entry.path.join("mod.ini")).expect("read mod.ini"),
+                "[Constants]\nglobal persist $var = 1\n"
+            ),
+            (Err(err), None) => assert!(matches!(err, LibraryError::Archive(_)), "got {err:?}"),
+            (Err(err), Some(_)) => panic!("7-Zip fallback failed: {err:?}"),
+        }
+    }
+
+    #[test]
+    fn rar_with_path_traversal_is_rejected_and_cleaned_up() {
+        if !bsdtar_available() {
+            return;
+        }
+        let tmp = TempDir::new().expect("temp dir");
+        let mods_dir = tmp.path().join("Mods");
+        let rar_path = tmp.path().join("evil.rar");
+        fs::copy(rar_fixture("evil_rar4.rar"), &rar_path).expect("copy fixture");
+
+        let err = import_archive_or_dir(&mods_dir, &rar_path, None, None)
+            .expect_err("must reject traversal");
+        assert!(matches!(err, LibraryError::PathTraversal(_)));
+        assert!(!tmp.path().join("evil.txt").exists());
+        let leftovers: Vec<_> = fs::read_dir(&mods_dir)
+            .expect("read mods_dir")
+            .filter_map(Result::ok)
+            .collect();
+        assert!(leftovers.is_empty(), "leftover staging dirs: {leftovers:?}");
+    }
+
+    #[test]
+    fn corrupt_rar_returns_archive_error() {
+        if !bsdtar_available() {
+            return;
+        }
+        let tmp = TempDir::new().expect("temp dir");
+        let mods_dir = tmp.path().join("Mods");
+        let rar_path = tmp.path().join("broken.rar");
+        let junk: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        fs::write(&rar_path, junk).expect("write junk");
+
+        let err = import_archive_or_dir(&mods_dir, &rar_path, None, None)
+            .expect_err("must reject corrupt archive");
+        assert!(matches!(err, LibraryError::Archive(_)), "got {err:?}");
     }
 }

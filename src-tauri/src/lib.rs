@@ -85,10 +85,6 @@ mod tests {
         let conn = rusqlite::Connection::open_in_memory().expect("sqlite in-memory");
         conn.execute_batch("SELECT 1;").expect("sqlite query");
 
-        // Verify unrar (C++ UnRAR library) links.
-        let res = unrar::Archive::new("nonexistent.rar").open_for_listing();
-        assert!(res.is_err());
-
         // Verify zip and sevenz-rust types are available and compile cleanly.
         let _ = std::any::type_name::<zip::ZipArchive<std::io::Cursor<Vec<u8>>>>();
         let _ = std::any::type_name::<sevenz_rust::SevenZReader<std::io::Cursor<Vec<u8>>>>();

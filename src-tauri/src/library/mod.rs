@@ -37,6 +37,8 @@ pub enum LibraryError {
     UnsupportedArchive(String),
     #[error("Archive extraction error: {0}")]
     Archive(String),
+    #[error("RAR import needs bsdtar (Windows 10+ has it; on Linux install libarchive-tools)")]
+    BsdtarMissing,
     #[error("No .ini files found in updated mod")]
     NoIniFound,
 }

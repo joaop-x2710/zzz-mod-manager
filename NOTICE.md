@@ -2,7 +2,7 @@
 
 ## Project License
 
-ZZZ Mod Manager is licensed under the **GNU General Public License v3.0 (GPLv3)** (see [LICENSE](LICENSE)). The project is intended for private use initially.
+ZZZ Mod Manager is licensed under the **GNU General Public License v3.0 (GPLv3)** (see [LICENSE](LICENSE)).
 
 ## Reference Repositories Studied
 
@@ -13,6 +13,7 @@ ZZZ Mod Manager is licensed under the **GNU General Public License v3.0 (GPLv3)*
 - **Deadlock Mod Manager** (no license; studied for behavior only, zero code copied)
 - **NotionMe/Mod-manager** (no license; studied for behavior only, zero code copied)
 
-## Third-Party Dependency Note (`unrar`)
+## Third-Party
 
-This project depends on the `unrar` Rust crate (`0.5`), which wraps the UnRAR C++ library. The UnRAR license terms include restrictions that conflict with strict GPLv3 binary distribution requirements if the application is ever distributed publicly.
+- RAR archives are read by calling the system `bsdtar` (libarchive, BSD license) as an external program. No RAR code is distributed with the app.
+- If `bsdtar` cannot read a RAR archive, the app falls back to a 7-Zip installed by the user, also called as an external program and not distributed with the app.
