@@ -1,11 +1,11 @@
-export type ContentMode = "show" | "blur" | "hide";
+export type ContentMode = "show" | "blur" | "hide" | "only";
 
 const KEY = "zmm.contentMode";
 
 export function loadContentMode(): ContentMode {
   try {
     const v = localStorage.getItem(KEY);
-    if (v === "show" || v === "blur" || v === "hide") return v;
+    if (v === "show" || v === "blur" || v === "hide" || v === "only") return v;
   } catch {
     // Storage can be blocked; fall back to the default.
   }
