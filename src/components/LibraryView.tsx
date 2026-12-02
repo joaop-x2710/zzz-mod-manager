@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { t } from "../i18n";
-import type { Category, KeybindField, LibraryModDto, ModKeybind } from "../types/ipc";
+import type { Category, KeybindField, LibraryModDto, ModKeybind, XxmiInstallProgress, ZzmiStatus } from "../types/ipc";
 import { getModKeybinds, KNOWN_ZZZ_CHARACTERS, setModKeybind } from "../api/tauri";
 import { findZzzCharacterArt } from "../data/zzzCharacters";
 import { cn } from "../lib/utils";
 import { Thumb } from "./Thumb";
+import { XxmiProgress } from "./XxmiProgress";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -34,7 +35,14 @@ interface LibraryViewProps {
   onImportArchives: () => void;
   onImportFolders: () => void;
   onGoBrowse: () => void;
-  onGoSettings: () => void;
+  zzmiStatus: ZzmiStatus;
+  installingXxmi: boolean;
+  installProgress: XxmiInstallProgress | null;
+  detectingZzmi: boolean;
+  onBrowseZzmiFolder: () => void;
+  onInstallXxmi: () => void;
+  onDetectZzmi: () => void;
+  onOpenXxmiReleases: () => void;
   busyToggleIds: Set<string>;
   busyUpdateIds: Set<string>;
   knownCharacterCategories: Map<string, number>;
@@ -650,7 +658,14 @@ export function LibraryView({
   onImportArchives,
   onImportFolders,
   onGoBrowse,
-  onGoSettings,
+  zzmiStatus,
+  installingXxmi,
+  installProgress,
+  detectingZzmi,
+  onBrowseZzmiFolder,
+  onInstallXxmi,
+  onDetectZzmi,
+  onOpenXxmiReleases,
   busyToggleIds,
   busyUpdateIds,
   knownCharacterCategories,
@@ -666,6 +681,7 @@ export function LibraryView({
   const [dropTargetChar, setDropTargetChar] = useState<string | null>(null);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const xxmiOnly = zzmiStatus === "xxmi_without_zzmi";
   const showDashboard =
     selectedCharacter === ALL_FILTER && !normalizedQuery && quickFilter === null;
   const showBackToOverview =
@@ -994,9 +1010,51 @@ export function LibraryView({
 
         {!modsDirExists ? (
           <div className={emptyClass}>
-            <h3 className="tactical-heading">{t("banner.missingDir.title")}</h3>
-            <p className="empty-copy">{t("banner.missingDir.body")}</p>
-            <Button onClick={onGoSettings}>{t("banner.missingDir.cta")}</Button>
+            <div className="grid w-full max-w-[30rem] gap-(--space-4) rounded-lg border border-border bg-card p-(--space-6) text-start shadow-(--edge)">
+              <div className="grid justify-items-start gap-(--space-2)">
+                <Badge variant="warn">
+                  {xxmiOnly ? t("zzmi.statusNoZzmi") : t("zzmi.statusMissing")}
+                </Badge>
+                <h3 className="text-(length:--text-lg) font-semibold text-foreground">
+                  {xxmiOnly ? t("zzmi.xxmiOnlyTitle") : t("zzmi.setupTitle")}
+                </h3>
+              </div>
+              <p className="text-(length:--text-sm) text-muted-foreground">
+                {xxmiOnly ? t("zzmi.xxmiOnlyBody") : t("zzmi.setupBody")}
+              </p>
+              {(installingXxmi ||
+                installProgress?.stage === "downloading" ||
+                installProgress?.stage === "launching") && <XxmiProgress progress={installProgress} />}
+              <div className="flex flex-wrap items-center gap-(--space-2)">
+                {xxmiOnly ? (
+                  <>
+                    <Button onClick={onBrowseZzmiFolder}>{t("zzmi.chooseFolder")}</Button>
+                    <Button variant="secondary" onClick={onInstallXxmi} disabled={installingXxmi}>
+                      {installingXxmi ? t("zzmi.installingBtn") : t("zzmi.installBtn")}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button onClick={onInstallXxmi} disabled={installingXxmi}>
+                      {installingXxmi ? t("zzmi.installingBtn") : t("zzmi.installBtn")}
+                    </Button>
+                    <Button variant="secondary" onClick={onBrowseZzmiFolder}>
+                      {t("zzmi.chooseFolder")}
+                    </Button>
+                  </>
+                )}
+                <Button variant="outline" onClick={onDetectZzmi} disabled={detectingZzmi}>
+                  {detectingZzmi ? t("zzmi.detecting") : t("zzmi.redetect")}
+                </Button>
+              </div>
+              <button
+                type="button"
+                className="justify-self-start text-(length:--text-xs) text-muted-foreground underline-offset-[0.2em] hover:text-foreground hover:underline"
+                onClick={onOpenXxmiReleases}
+              >
+                {t("zzmi.manualDownload")}
+              </button>
+            </div>
           </div>
         ) : loading && mods.length === 0 ? (
           <div className={emptyClass}>

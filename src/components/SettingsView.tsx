@@ -1,15 +1,22 @@
 import { t } from "../i18n";
-import type { ConflictPolicy, DownloadMode, SettingsDto } from "../types/ipc";
+import type { ConflictPolicy, DownloadMode, SettingsDto, XxmiInstallProgress } from "../types/ipc";
 import { Alert } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Select } from "./ui/select";
+import { XxmiProgress } from "./XxmiProgress";
 
 interface SettingsViewProps {
   settings: SettingsDto;
   corruptMetaCount: number;
-  onBrowseModsDir: () => void;
+  installingXxmi: boolean;
+  installProgress: XxmiInstallProgress | null;
+  detectingZzmi: boolean;
+  onBrowseZzmiFolder: () => void;
+  onDetectZzmi: () => void;
+  onInstallXxmi: () => void;
+  onOpenXxmiReleases: () => void;
   onChangeDownloadMode: (mode: DownloadMode) => void;
   onChangeConflictPolicy: (policy: ConflictPolicy | null) => void;
 }
@@ -17,11 +24,19 @@ interface SettingsViewProps {
 const sectionClass =
   "flex flex-col gap-(--space-3) border-b border-border p-(--space-5) last:border-b-0";
 const sectionLabelClass = "text-(length:--text-md) font-semibold text-foreground";
+const pathBoxClass =
+  "flex min-h-(--control-md) min-w-0 flex-1 items-center rounded-md border border-border bg-background px-(--space-3) font-mono text-(length:--text-sm) tracking-normal tabular-nums";
 
 export function SettingsView({
   settings,
   corruptMetaCount,
-  onBrowseModsDir,
+  installingXxmi,
+  installProgress,
+  detectingZzmi,
+  onBrowseZzmiFolder,
+  onDetectZzmi,
+  onInstallXxmi,
+  onOpenXxmiReleases,
   onChangeDownloadMode,
   onChangeConflictPolicy,
 }: SettingsViewProps) {
@@ -43,18 +58,55 @@ export function SettingsView({
         )}
 
         <section className={sectionClass}>
-          <h3 className={sectionLabelClass}>{t("settings.modsDirSection")}</h3>
           <div className="flex items-center gap-(--space-3)">
-            <div className="flex min-h-(--control-md) min-w-0 flex-1 items-center rounded-md border border-border bg-background px-(--space-3) font-mono text-(length:--text-sm) tracking-normal tabular-nums">
-              <span className="truncate">{settings.mods_dir || t("settings.modsDirPlaceholder")}</span>
-            </div>
-            <Badge variant={settings.mods_dir_exists ? "ok" : "warn"}>
-              {settings.mods_dir_exists
+            <h3 className={sectionLabelClass}>{t("settings.xxmiSection")}</h3>
+            <Badge variant={settings.zzmi_status === "ready" ? "ok" : "warn"}>
+              {settings.zzmi_status === "ready"
                 ? t("settings.statusDetected")
-                : t("settings.statusNotFound")}
+                : settings.zzmi_status === "xxmi_without_zzmi"
+                  ? t("zzmi.statusNoZzmi")
+                  : t("settings.statusNotFound")}
             </Badge>
-            <Button onClick={onBrowseModsDir}>{t("settings.browse")}</Button>
           </div>
+          <div className="grid gap-(--space-1)">
+            <span className="text-(length:--text-sm) text-muted-foreground">{t("settings.modsDirSection")}</span>
+            <div className="flex items-center gap-(--space-3)">
+              <div className={pathBoxClass}>
+                <span className="truncate">{settings.mods_dir || t("settings.modsDirPlaceholder")}</span>
+              </div>
+              <Button variant="outline" onClick={onBrowseZzmiFolder}>
+                {t("settings.browse")}
+              </Button>
+            </div>
+          </div>
+          <div className="grid gap-(--space-1)">
+            <span className="text-(length:--text-sm) text-muted-foreground">{t("settings.xxmiExeLabel")}</span>
+            <div className={pathBoxClass}>
+              <span className="truncate">{settings.xxmi_exe || t("settings.xxmiExePlaceholder")}</span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-(--space-2)">
+            <Button variant="outline" onClick={onDetectZzmi} disabled={detectingZzmi}>
+              {detectingZzmi ? t("zzmi.detecting") : t("settings.autoDetect")}
+            </Button>
+            <Button
+              variant={settings.xxmi_exe ? "secondary" : "default"}
+              onClick={onInstallXxmi}
+              disabled={installingXxmi}
+            >
+              {installingXxmi ? t("zzmi.installingBtn") : t("settings.installXxmi")}
+            </Button>
+            <button
+              type="button"
+              className="text-(length:--text-xs) text-muted-foreground underline-offset-[0.2em] hover:text-foreground hover:underline"
+              onClick={onOpenXxmiReleases}
+            >
+              {t("settings.githubReleases")}
+            </button>
+          </div>
+          {(installingXxmi || installProgress?.stage === "downloading") && (
+            <XxmiProgress progress={installProgress} />
+          )}
         </section>
 
         <section className={sectionClass}>

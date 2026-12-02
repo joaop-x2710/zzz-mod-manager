@@ -7,6 +7,14 @@ export type SortOption =
   | "MostLiked"
   | "MostViewed"
   | "Oldest";
+export type ZzmiStatus = "ready" | "xxmi_without_zzmi" | "not_found";
+
+export interface XxmiInstallProgress {
+  stage: "downloading" | "launching" | "done" | "error";
+  bytes: number;
+  total: number;
+  message: string | null;
+}
 
 export interface SettingsDto {
   mods_dir: string | null;
@@ -14,6 +22,8 @@ export interface SettingsDto {
   download_mode: DownloadMode;
   conflict_policy_remembered: ConflictPolicy | null;
   settings_corrupt: boolean;
+  xxmi_exe: string | null;
+  zzmi_status: ZzmiStatus;
 }
 
 export interface ZmmMeta {

@@ -17,6 +17,25 @@
   "action.cancel": "Cancel",
   "action.remove": "Remove",
   "action.close": "Close",
+  "action.play": "Play ZZZ",
+  "action.launching": "Launching…",
+  "action.setupZzmi": "Setup ZZMI",
+
+  "zzmi.statusMissing": "Not detected",
+  "zzmi.statusNoZzmi": "ZZMI not installed",
+  "zzmi.setupTitle": "ZZMI was not detected",
+  "zzmi.setupBody": "Choose your existing XXMI Launcher, ZZMI, or Mods folder, or install XXMI Launcher to get ZZMI set up automatically.",
+  "zzmi.xxmiOnlyTitle": "XXMI Launcher found, ZZMI missing",
+  "zzmi.xxmiOnlyBody": "Open XXMI Launcher and install the Zenless Zone Zero (ZZMI) importer, or choose a custom Mods folder below.",
+  "zzmi.installBtn": "Install XXMI / ZZMI",
+  "zzmi.installingBtn": "Installing…",
+  "zzmi.chooseFolder": "Choose folder",
+  "zzmi.redetect": "Re-detect",
+  "zzmi.detecting": "Detecting…",
+  "zzmi.manualDownload": "Download manually from GitHub",
+  "zzmi.detectedToast": "ZZMI detected.",
+  "zzmi.notFoundToast": "ZZMI not found automatically. Choose a folder or install XXMI Launcher.",
+  "zzmi.installerStarted": "XXMI Launcher installer opened. Finish setup and install ZZMI, then return here.",
 
   "dialog.archives": "Mod archives",
 
@@ -25,8 +44,6 @@
   "frame.mod": "Mod",
 
   "banner.missingDir.title": "Mods folder not set or not found",
-  "banner.missingDir.body": "Point the manager to your ZZMI Mods folder in Settings to scan, toggle, and install mods.",
-  "banner.missingDir.cta": "Open Settings",
   "banner.corruptSettings": "The settings file is corrupt. settings.json won't be overwritten until it is repaired on disk.",
   "banner.corruptMeta": "{count} mod(s) have unreadable .zmm.json metadata. Changes to those mods are locked.",
 
@@ -258,6 +275,12 @@
   "conflict.cancel": "Cancel",
 
   "settings.title": "Settings",
+  "settings.xxmiSection": "XXMI & ZZMI",
+  "settings.xxmiExeLabel": "XXMI Launcher",
+  "settings.xxmiExePlaceholder": "Not detected",
+  "settings.autoDetect": "Auto-detect",
+  "settings.installXxmi": "Install XXMI",
+  "settings.githubReleases": "GitHub releases",
   "settings.modsDirSection": "Mods folder",
   "settings.modsDirHelp": "The folder XXMI loads mods from. Imports, downloads and the Library all use it.",
   "settings.modsDirPlaceholder": "Not configured",

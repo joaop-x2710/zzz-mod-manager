@@ -2,25 +2,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { t } from "./i18n";
 import {
   assignCharacter,
   cancelDownload,
   checkUpdatesNow,
   deleteMod,
+  detectZzmi,
   downloadMod,
   gbCharacters,
   gbProfile,
   getOverlaps,
   getSettings,
   importPaths,
+  installXxmi,
+  launchGame,
   listLibrary,
   loadFirst,
   openModFolder,
   setConflictPolicy,
   setDownloadMode,
-  setModsDir,
   setOverlapOk,
+  setZzmiFolder,
   syncShaderFixes,
   toggleMod,
   updateMod,
@@ -35,6 +39,7 @@ import type {
   ModProfile,
   OverlapGroup,
   SettingsDto,
+  XxmiInstallProgress,
 } from "./types/ipc";
 import { formatError, isDownloadActive } from "./utils/format";
 import {
@@ -80,6 +85,8 @@ export function App() {
     download_mode: "Automatic",
     conflict_policy_remembered: null,
     settings_corrupt: false,
+    xxmi_exe: null,
+    zzmi_status: "not_found",
   });
   const [mods, setMods] = useState<LibraryModDto[]>([]);
   const [libraryLoading, setLibraryLoading] = useState(true);
@@ -121,6 +128,11 @@ export function App() {
   }, []);
 
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [launchingGame, setLaunchingGame] = useState(false);
+  const launchTimerRef = useRef<number | undefined>(undefined);
+  const [detectingZzmi, setDetectingZzmi] = useState(false);
+  const [installingXxmi, setInstallingXxmi] = useState(false);
+  const [installProgress, setInstallProgress] = useState<XxmiInstallProgress | null>(null);
   const [busyToggleIds, setBusyToggleIds] = useState<Set<string>>(new Set());
   const [busyUpdateIds, setBusyUpdateIds] = useState<Set<string>>(new Set());
   const [pendingConflict, setPendingConflict] = useState<PendingConflictState | null>(null);
@@ -226,6 +238,7 @@ export function App() {
     let unlistenLibrary: (() => void) | undefined;
     let unlistenUpdates: (() => void) | undefined;
     let unlistenShaderFixes: (() => void) | undefined;
+    let unlistenXxmi: (() => void) | undefined;
     let unlistenDragDrop: (() => void) | undefined;
     let disposed = false;
 
@@ -278,6 +291,14 @@ export function App() {
       else unlistenShaderFixes = fn;
     });
 
+    void listen<XxmiInstallProgress>("xxmi://install_progress", (event) => {
+      setInstallProgress(event.payload);
+      if (event.payload.stage === "done" || event.payload.stage === "error") setInstallingXxmi(false);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenXxmi = fn;
+    });
+
     void getCurrentWebview()
       .onDragDropEvent((event) => {
         const kind = event.payload.type;
@@ -311,9 +332,27 @@ export function App() {
       unlistenLibrary?.();
       unlistenUpdates?.();
       unlistenShaderFixes?.();
+      unlistenXxmi?.();
       unlistenDragDrop?.();
     };
   }, [refreshLibrary, reportError, reportShaderFixes, pushToast]);
+
+  useEffect(() => {
+    if (settings.zzmi_status === "ready") return;
+    const onFocus = () => {
+      void detectZzmi()
+        .then((s) => {
+          if (s.zzmi_status !== "ready") return;
+          setSettings(s);
+          return refreshLibrary();
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [settings.zzmi_status, refreshLibrary]);
+
+  useEffect(() => () => window.clearTimeout(launchTimerRef.current), []);
 
   const installedGbIds = useMemo(() => {
     const set = new Set<number>();
@@ -610,16 +649,66 @@ export function App() {
     }
   };
 
-  const handleBrowseModsDir = async () => {
+  const handleBrowseZzmiFolder = async () => {
     try {
       const selected = await open({ directory: true });
       if (!selected || Array.isArray(selected)) return;
-      const updated = await setModsDir(selected);
+      const updated = await setZzmiFolder(selected);
       setSettings(updated);
       await refreshLibrary();
     } catch (err) {
       reportError(formatError(err));
     }
+  };
+
+  const handleLaunchGame = async () => {
+    setLaunchingGame(true);
+    window.clearTimeout(launchTimerRef.current);
+    try {
+      await launchGame();
+      launchTimerRef.current = window.setTimeout(() => setLaunchingGame(false), 2500);
+    } catch (err) {
+      reportError(formatError(err));
+      setLaunchingGame(false);
+    }
+  };
+
+  const handleDetectZzmi = async () => {
+    setDetectingZzmi(true);
+    try {
+      const updated = await detectZzmi();
+      setSettings(updated);
+      await refreshLibrary();
+      if (updated.zzmi_status === "ready") pushToast("ok", t("zzmi.detectedToast"));
+      else pushToast("warn", t("zzmi.notFoundToast"));
+    } catch (err) {
+      reportError(formatError(err));
+    } finally {
+      setDetectingZzmi(false);
+    }
+  };
+
+  const handleInstallXxmi = async () => {
+    setInstallingXxmi(true);
+    setInstallProgress(null);
+    try {
+      await installXxmi();
+      pushToast("info", t("zzmi.installerStarted"));
+    } catch (err) {
+      reportError(formatError(err));
+      setInstallingXxmi(false);
+    }
+  };
+
+  const handleOpenXxmiReleases = () => {
+    void openUrl("https://github.com/SpectrumQT/XXMI-Launcher/releases/latest").catch((err) =>
+      reportError(formatError(err)),
+    );
+  };
+
+  const handleSetupZzmi = () => {
+    if (!settings.mods_dir_exists) navigateTo({ tab: "library", libraryPane: "mods" });
+    else navigateTo({ tab: "settings" });
   };
 
   const handleChangeDownloadMode = async (mode: DownloadMode) => {
@@ -750,6 +839,11 @@ export function App() {
           setJobs((prev) => prev.filter((j) => isDownloadActive(j.status)))
         }
         onGoBrowse={() => navigateTo({ tab: "browse" })}
+        zzmiStatus={settings.zzmi_status}
+        canLaunchGame={settings.zzmi_status === "ready" && settings.xxmi_exe !== null}
+        launchingGame={launchingGame}
+        onLaunchGame={handleLaunchGame}
+        onSetupZzmi={handleSetupZzmi}
       />
 
       <div className="banner-stack">
@@ -804,7 +898,14 @@ export function App() {
                 onImportArchives={handleImportArchives}
                 onImportFolders={handleImportFolders}
                 onGoBrowse={() => navigateTo({ tab: "browse" })}
-                onGoSettings={() => navigateTo({ tab: "settings" })}
+                zzmiStatus={settings.zzmi_status}
+                installingXxmi={installingXxmi}
+                installProgress={installProgress}
+                detectingZzmi={detectingZzmi}
+                onBrowseZzmiFolder={handleBrowseZzmiFolder}
+                onInstallXxmi={handleInstallXxmi}
+                onDetectZzmi={handleDetectZzmi}
+                onOpenXxmiReleases={handleOpenXxmiReleases}
                 busyToggleIds={busyToggleIds}
                 busyUpdateIds={busyUpdateIds}
                 knownCharacterCategories={knownCharacterCategories}
@@ -835,7 +936,13 @@ export function App() {
           <SettingsView
             settings={settings}
             corruptMetaCount={corruptMetaCount}
-            onBrowseModsDir={handleBrowseModsDir}
+            installingXxmi={installingXxmi}
+            installProgress={installProgress}
+            detectingZzmi={detectingZzmi}
+            onBrowseZzmiFolder={handleBrowseZzmiFolder}
+            onDetectZzmi={handleDetectZzmi}
+            onInstallXxmi={handleInstallXxmi}
+            onOpenXxmiReleases={handleOpenXxmiReleases}
             onChangeDownloadMode={handleChangeDownloadMode}
             onChangeConflictPolicy={handleChangeConflictPolicy}
           />

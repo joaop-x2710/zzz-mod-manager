@@ -74,6 +74,22 @@ export function setModsDir(path: string): Promise<SettingsDto> {
   return invoke<SettingsDto>("set_mods_dir", { path });
 }
 
+export function detectZzmi(): Promise<SettingsDto> {
+  return invoke<SettingsDto>("detect_zzmi");
+}
+
+export function setZzmiFolder(path: string): Promise<SettingsDto> {
+  return invoke<SettingsDto>("set_zzmi_folder", { path });
+}
+
+export function installXxmi(): Promise<string> {
+  return invoke<string>("install_xxmi");
+}
+
+export function launchGame(): Promise<void> {
+  return invoke<void>("launch_game");
+}
+
 export function setDownloadMode(mode: DownloadMode): Promise<SettingsDto> {
   return invoke<SettingsDto>("set_download_mode", { mode });
 }

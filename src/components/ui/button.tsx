@@ -11,6 +11,8 @@ const buttonVariants = cva(
         default:
           "border-[oklch(0.951_0.21_116.3/0.4)] bg-primary font-semibold text-primary-foreground hover:border-[oklch(0.97_0.19_116.3/0.75)] hover:bg-(--primary-hover) hover:shadow-[0_0_0_1px_oklch(0.951_0.21_116.3/0.35),0_0_16px_-4px_oklch(0.951_0.21_116.3/0.45)]",
         outline: "hover:border-(color:--border-strong) hover:bg-(--accent-strong)",
+        secondary:
+          "border-(color:--border-strong) bg-[oklch(1_0_0/0.075)] font-medium text-foreground hover:border-[oklch(1_0_0/0.24)] hover:bg-[oklch(1_0_0/0.12)]",
         danger:
           "border-[oklch(0.68_0.19_25/0.3)] bg-[oklch(0.68_0.19_25/0.06)] text-destructive hover:border-[oklch(0.68_0.19_25/0.55)] hover:bg-[oklch(0.68_0.19_25/0.14)]",
         ghost:

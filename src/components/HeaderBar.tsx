@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { t } from "../i18n";
 import { KNOWN_RATINGS, type ContentMode } from "../contentMode";
-import type { DownloadProgress } from "../types/ipc";
+import type { DownloadProgress, ZzmiStatus } from "../types/ipc";
 import { DownloadsMenu } from "./DownloadsMenu";
 import { TabIndicator } from "./ui/TabIndicator";
 import { Button } from "./ui/button";
@@ -34,6 +34,11 @@ interface HeaderBarProps {
   onDismissJob: (jobId: number) => void;
   onClearFinished: () => void;
   onGoBrowse: () => void;
+  zzmiStatus: ZzmiStatus;
+  canLaunchGame: boolean;
+  launchingGame: boolean;
+  onLaunchGame: () => void;
+  onSetupZzmi: () => void;
 }
 
 export function HeaderBar({
@@ -57,8 +62,21 @@ export function HeaderBar({
   onDismissJob,
   onClearFinished,
   onGoBrowse,
+  zzmiStatus,
+  canLaunchGame,
+  launchingGame,
+  onLaunchGame,
+  onSetupZzmi,
 }: HeaderBarProps) {
   const headerRef = useRef<HTMLElement>(null);
+  const reduceMotion = useReducedMotion();
+  const swap = reduceMotion
+    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }
+    : {
+        initial: { opacity: 0, filter: "blur(4px)", scale: 0.96 },
+        animate: { opacity: 1, filter: "blur(0px)", scale: 1 },
+        exit: { opacity: 0, filter: "blur(4px)", scale: 0.96 },
+      };
   const [filterOpen, setFilterOpen] = useState(false);
 
   // Popovers sit under the topbar even when it wraps to two lines.
@@ -134,9 +152,20 @@ export function HeaderBar({
           <span className="@max-[62rem]:hidden">{t("action.modsFolder")}</span>
           <span className="hidden @max-[62rem]:inline">{t("action.modsFolderShort")}</span>
         </Button>
-        <Button onClick={onImportArchives} disabled={!modsDirExists}>
+        <Button variant="secondary" onClick={onImportArchives} disabled={!modsDirExists}>
+          <svg className="size-4 flex-none" viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M3.5 13v2.5a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V13"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
           {t("action.import")}
         </Button>
+        <span className="mx-0.5 h-5 w-px bg-border" aria-hidden="true" />
 
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
           <PopoverTrigger asChild>
@@ -235,6 +264,41 @@ export function HeaderBar({
           onClearFinished={onClearFinished}
           onGoBrowse={onGoBrowse}
         />
+        <span className="mx-0.5 h-5 w-px bg-border" aria-hidden="true" />
+
+        {canLaunchGame ? (
+          <Button onClick={onLaunchGame} disabled={launchingGame}>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={launchingGame ? "launching" : "play"}
+                className="inline-flex items-center gap-(--space-2)"
+                {...swap}
+                transition={{ duration: 0.16 }}
+              >
+                {launchingGame ? (
+                  t("action.launching")
+                ) : (
+                  <>
+                    <svg className="size-4 flex-none" viewBox="0 0 20 20" aria-hidden="true">
+                      <path d="M6 4.5v11a.5.5 0 0 0 .76.43l9-5.5a.5.5 0 0 0 0-.86l-9-5.5A.5.5 0 0 0 6 4.5Z" fill="currentColor" />
+                    </svg>
+                    {t("action.play")}
+                  </>
+                )}
+              </motion.span>
+            </AnimatePresence>
+          </Button>
+        ) : (
+          <Button
+            variant="outline"
+            className="border-[oklch(0.78_0.15_65/0.35)] text-foreground hover:border-[oklch(0.78_0.15_65/0.6)]"
+            onClick={onSetupZzmi}
+            title={zzmiStatus === "xxmi_without_zzmi" ? t("zzmi.statusNoZzmi") : t("zzmi.statusMissing")}
+          >
+            <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
+            {t("action.setupZzmi")}
+          </Button>
+        )}
       </div>
     </header>
   );
