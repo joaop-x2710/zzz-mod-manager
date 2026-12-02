@@ -18,6 +18,10 @@
 > [!WARNING]
 > This is an unofficial fan project, not affiliated with HoYoverse or GameBanana. Modding the game may violate its Terms of Service and can put your account at risk. Use it at your own risk. See [NOTICE.md](NOTICE.md).
 
+<p align="center">
+  <img src="docs/screenshots/library.png" alt="Library overview with active mods, characters and the Play ZZZ button" width="900">
+</p>
+
 ## What it does
 
 - **Browse GameBanana** without leaving the app: trending, categories, per-character skins, search, changelogs and the file list of each mod.
@@ -28,6 +32,16 @@
 - **XXMI/ZZMI setup**: finds your install, or downloads the official XXMI Launcher and repairs it. `Play ZZZ` starts the game through XXMI.
 - **Content filter**: show, blur, hide or show only adult-rated mods, per rating.
 - **Import** `.zip`, `.7z`, `.rar` and plain folders. Archive paths are validated before anything is extracted.
+
+## Screenshots
+
+| Browse GameBanana | Mod details |
+| --- | --- |
+| <img src="docs/screenshots/browse.png" alt="Browse tab listing UI mods"> | <img src="docs/screenshots/mod-details.png" alt="Mod details with preview, changelog and file list"> |
+
+<p align="center">
+  <img src="docs/screenshots/inspector.png" alt="Library with the mod inspector open" width="900">
+</p>
 
 ## Installation
 
