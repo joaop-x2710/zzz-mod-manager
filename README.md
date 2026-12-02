@@ -37,7 +37,7 @@
 
 | Browse GameBanana | Mod details |
 | --- | --- |
-| <img src="docs/screenshots/browse.png" alt="Browse tab listing UI mods"> | <img src="docs/screenshots/mod-details.png" alt="Mod details with preview, changelog and file list"> |
+| <img src="docs/screenshots/browse.png" alt="Browse home with the trending mods from GameBanana"> | <img src="docs/screenshots/mod-details.png" alt="Mod details with preview, changelog and file list"> |
 
 <p align="center">
   <img src="docs/screenshots/inspector.png" alt="Library with the mod inspector open" width="900">
