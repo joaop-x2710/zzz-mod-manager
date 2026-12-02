@@ -3,6 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { t } from "../i18n";
 import type { Category, KeybindField, LibraryModDto, ModKeybind } from "../types/ipc";
 import { getModKeybinds, KNOWN_ZZZ_CHARACTERS, setModKeybind } from "../api/tauri";
+import { findZzzCharacterArt } from "../data/zzzCharacters";
 import { cn } from "../lib/utils";
 import { Thumb } from "./Thumb";
 import { Badge } from "./ui/badge";
@@ -10,6 +11,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import {
+  CharacterAvatar,
   LibraryDashboard,
   matchCategory,
   UNSORTED_CHAR,
@@ -498,7 +500,6 @@ const colHeaderClass =
   "flex min-h-(--colhead-h) items-center gap-(--space-3) border-b border-border bg-background px-(--space-4)";
 const colTitleClass = "truncate font-sans text-(length:--text-sm) font-semibold tracking-[0] text-foreground";
 const emptyClass = "flex flex-1 flex-col items-center justify-center gap-(--space-3) p-(--space-6) text-center";
-const catIconClass = "size-[1.875rem] flex-none rounded-sm bg-muted object-cover object-top";
 const dtClass = "text-(color:--subtle-foreground)";
 const ddClass = "min-w-0 wrap-anywhere text-foreground";
 
@@ -670,7 +671,6 @@ export function LibraryView({
   const showBackToOverview =
     selectedCharacter === ALL_FILTER && (Boolean(normalizedQuery) || quickFilter !== null);
 
-  // Reuse GameBanana category icon_url directly, matching Browse > Character skins.
   const characterIconMap = useMemo(() => {
     const grouped = new Map<string, LibraryModDto[]>();
     for (const mod of mods) {
@@ -680,10 +680,16 @@ export function LibraryView({
       if (list) list.push(mod);
       else grouped.set(charName, [mod]);
     }
-    const map = new Map<string, string>();
+    const map = new Map<string, string[]>();
     for (const [charName, charMods] of grouped.entries()) {
       const cat = matchCategory(charName, charMods, categories);
-      if (cat?.icon_url) map.set(charName, cat.icon_url);
+      const art = findZzzCharacterArt(charName);
+      const raw =
+        charName.toLowerCase() === "sunbringer"
+          ? [art?.circleIcon, cat?.icon_url, art?.image]
+          : [cat?.icon_url, art?.circleIcon, art?.image];
+      const sources = Array.from(new Set(raw.filter((u): u is string => Boolean(u))));
+      map.set(charName, sources);
     }
     return map;
   }, [mods, categories]);
@@ -892,7 +898,6 @@ export function LibraryView({
 
           {characterCounts.map(([charName, count]) => {
             const isDropTarget = dropTargetChar === charName;
-            const iconUrl = characterIconMap.get(charName);
             return (
               <button
                 key={charName}
@@ -912,19 +917,7 @@ export function LibraryView({
                 onDrop={(e) => handleDropOnCharacter(e, charName)}
                 title={draggingModId ? t("library.dropAssignHint", { character: charName }) : charName}
               >
-                {iconUrl ? (
-                  <img
-                    className={catIconClass}
-                    src={iconUrl}
-                    alt=""
-                    width={40}
-                    height={40}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                ) : (
-                  <span className={catIconClass} aria-hidden="true" />
-                )}
+                <CharacterAvatar name={charName} sources={characterIconMap.get(charName) ?? []} />
                 <span className="char-name">{charName}</span>
                 <span className="char-count tabular">{count}</span>
               </button>

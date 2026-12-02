@@ -62,6 +62,7 @@ export const KNOWN_ZZZ_CHARACTERS: string[] = [
   "Ukinami Yuzuha",
   "Seed",
   "Orphie",
+  "Sunbringer",
   "Bangboo",
 ];
 
